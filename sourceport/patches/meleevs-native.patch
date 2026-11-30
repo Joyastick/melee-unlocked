@@ -362,7 +362,7 @@ index 80760d8..ef91db0 100644
  
  typedef enum SpecialVsMenuSelection {
 diff --git a/src/melee/mn/mncharsel.c b/src/melee/mn/mncharsel.c
-index 72953a9..8adf624 100644
+index 72953a9..2f2fa85 100644
 --- a/src/melee/mn/mncharsel.c
 +++ b/src/melee/mn/mncharsel.c
 @@ -175,6 +175,18 @@ s8 mnCharSel_804D6CF9;   /* Melee Maker reads it (sourceport/game/maker) */
@@ -574,7 +574,7 @@ index 72953a9..8adf624 100644
  #endif
              if (mnCharSel_804D6CB0->vs.start.rules.is_teams == 1) {
                  for (i = 0; i < (s32) (mnCharSel_804D6CF5 - 1); i++) {
-@@ -7271,6 +7407,18 @@ icons_done:
+@@ -7271,6 +7407,22 @@ icons_done:
                  mnCharSel_804D6CB0->vs.start.players[i].slot_type;
              mnCharSel_803F0DFC.doors[i].costume =
                  mnCharSel_804D6CB0->vs.start.players[i].color;
@@ -588,12 +588,16 @@ index 72953a9..8adf624 100644
 +                /* Match start reads slot_type, not the door. */
 +                mnCharSel_804D6CB0->vs.start.players[i].slot_type =
 +                    mnCharSel_803F0DFC.doors[i].p_kind;
++            } else if (TagAssist_IsTagBattleOn()) {
++                /* back from a match: the doors keep the teams the players chose */
++                mnCharSel_803F0DFC.doors[i].team = mnCharSel_804D6CB0->vs.start.players[i].team;
++                TagAssist_CssSyncPortTeam(i, mnCharSel_803F0DFC.doors[i].team);
 +            }
 +#endif
              mnCharSel_803F0DFC.doors[i].p_kind_prev = 3;
              mnCharSel_803F0DFC.doors[i].slideranim_timer = 0;
              mnCharSel_803F0DFC.doors[i].dooranim_timer = 0;
-@@ -7328,6 +7476,62 @@ icons_done:
+@@ -7328,6 +7480,62 @@ icons_done:
      }
  #endif
      mnCharSel_8025EE8C(mnCharSel_804D6CB0->match_type);
@@ -656,7 +660,7 @@ index 72953a9..8adf624 100644
      PAD_STACK(0x20);
      return lbAudioAx_80023F28(gmMainLib_8015ECB0());
  }
-@@ -7343,6 +7547,16 @@ void mnCharSel_Scene_OnEnter(void* arg0)
+@@ -7343,6 +7551,16 @@ void mnCharSel_Scene_OnEnter(void* arg0)
      lbCardNew_AllocWorkArea();
      lbCardGame_LoadArchive(0);
      mnCharSel_804D6CB0 = (CSSData*) arg0;
@@ -673,7 +677,7 @@ index 72953a9..8adf624 100644
  #ifdef MU_NATIVE
      mu_css_state_reset();
      mu_friends_css_reset();
-@@ -7410,6 +7624,17 @@ void mnCharSel_Scene_OnEnter(void* arg0)
+@@ -7410,6 +7628,17 @@ void mnCharSel_Scene_OnEnter(void* arg0)
      }
      mnCharSel_804D6CF4 = 0;
      mnCharSel_802640A0();
