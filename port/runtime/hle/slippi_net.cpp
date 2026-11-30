@@ -1268,6 +1268,19 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
       controls_inbox_.emplace_back(packet.data() + 1, packet.data() + packet.size());
       break;
     }
+    case NP_MSG_MU_MELEEVS: {
+      // 'M' 'V' 'T' version, sender port, assist fighter, costume, Tag Bind (mu_meleevs_wire.h). A build that
+      // plays no MeleeVS never sends one; a stale or odd one is dropped.
+      if (packet.size() < 1u + MU_MELEEVS_MSG_SIZE || packet.data()[1] != 'M' || packet.data()[2] != 'V' || packet.data()[3] != 'T' ||
+          packet.data()[4] != MU_MELEEVS_VERSION) break;
+      const uint8_t port = packet.data()[5];
+      if (port > 3) break;
+      if (machine_pad_format_ && SenderPort(peer) != port) { host::log("slippi: MeleeVS message for port %u from another connection", port); break; }
+      std::lock_guard<std::mutex> lk(meleevs_mutex_);
+      meleevs_remote_[port] = {true, packet.data()[6], packet.data()[7], packet.data()[8]};
+      host::log("slippi: MeleeVS: port %u brings assist %u costume %u, Tag Bind %u", port, packet.data()[6], packet.data()[7], packet.data()[8]);
+      break;
+    }
     case NP_MSG_MU_WARMUP: {
       // 'M' 'U' 'W' version, sender port, state (1 warming up in Training, 0 on the character select),
       // then the character picked on the select and its costume (0xFF: none yet), from a peer that
@@ -1511,6 +1524,22 @@ bool NetplayClient::SendControls(const std::vector<uint8_t>& message) {
   *p << (uint8_t)NP_MSG_MU_CONTROLS;
   p->append(message.data(), message.size());
   SendAsync(std::move(p));   // the send loop gives it only to peers whose build takes it
+  return true;
+}
+
+bool NetplayClient::SendMeleeVs(uint8_t port, uint8_t ckind, uint8_t color, uint8_t bind) {
+  if (status_.load(std::memory_order_acquire) != ConnectStatus::CONNECTED || port > 3) return false;
+  auto p = std::make_unique<Packet>();
+  *p << (uint8_t)NP_MSG_MU_MELEEVS << (uint8_t)'M' << (uint8_t)'V' << (uint8_t)'T' << (uint8_t)MU_MELEEVS_VERSION << port << ckind << color << bind;
+  SendAsync(std::move(p));
+  return true;
+}
+
+bool NetplayClient::RemoteMeleeVs(uint8_t port, uint8_t out[3]) {
+  if (port > 3) return false;
+  std::lock_guard<std::mutex> lk(meleevs_mutex_);
+  if (!meleevs_remote_[port].valid) return false;
+  out[0] = meleevs_remote_[port].ckind; out[1] = meleevs_remote_[port].color; out[2] = meleevs_remote_[port].bind;
   return true;
 }
 

@@ -6,6 +6,7 @@
 #include <vector>
 #include "../abi/mu_ranked_wire.h"
 #include "../abi/mu_pick_preview.h"
+#include "../abi/mu_meleevs_wire.h"
 #include "../abi/mu_lobby_wire.h"
 #if MU_SQUAD
 // Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026)
@@ -75,6 +76,11 @@ inline bool command_payload_valid(uint8_t cmd, const uint8_t* payload, uint32_t 
   if (cmd == MU_PICK_PREVIEW_COMMAND)
     return payload && ((payload_len == 1u + MU_PICK_PREVIEW_WIRE && payload[0] == MU_PICK_PREVIEW_OP_SEND) ||
                        (payload_len == 1 && payload[0] == MU_PICK_PREVIEW_OP_READ));
+  // MeleeVS lock-in (mu_meleevs_wire.h): {set, assist, costume}, {read} or {clear}.
+  if (cmd == MU_MELEEVS_COMMAND)
+    return payload && payload_len >= 1 &&
+           ((payload[0] == MU_MELEEVS_OP_SET && payload_len == 3) ||
+            ((payload[0] == MU_MELEEVS_OP_READ || payload[0] == MU_MELEEVS_OP_CLEAR) && payload_len == 1));
   // The 4-door Friends lobby select (mu_lobby_wire.h): exact sizes, every field in range.
   if (cmd == MU_LOBBY_COMMAND) return mu_lobby_request_ok(payload, payload_len) != 0;
   // Reason byte: 1 the CSS's hold-Z, 2 the Friends lobby's match is over and its select is back (the room stays),

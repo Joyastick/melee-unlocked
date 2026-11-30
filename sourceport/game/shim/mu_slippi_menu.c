@@ -730,6 +730,9 @@ void mu_slippi_set_selections(const MuSlippiSelections* s)
     b[7] = s->online_mode;
     b[8] = s->alt_stage_mode;
     mu_slippi_cmd(CMD_SET_MATCH_SELECTIONS, b, sizeof b, NULL, 0, NULL);
+#if MU_MELEEVS
+    mu_meleevs_online_lock_in(); /* the peer needs this player's assist before the match starts */
+#endif
 }
 
 void mu_slippi_cleanup_connections(void)

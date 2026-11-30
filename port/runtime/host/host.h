@@ -477,6 +477,7 @@ extern std::atomic<bool> g_freeze_fd;
 extern std::atomic<bool> g_hide_ko_explosions;
 // MeleeVS "Tag Bind" per controller port (Game tab): a kTagBind* value, 0 = D-pad down only.
 extern std::atomic<int> g_tag_bind[4];
+extern std::atomic<int> g_tag_agreed[4];
 // "Hide emblems behind percents" (Video tab, both engines): the emblem behind each damage percent is
 // not drawn. Source Port: MU_DISPLAY_OPTION_NO_HUD_EMBLEMS; Static Recomp: apply_hud_emblems().
 extern std::atomic<bool> g_hide_hud_emblems;

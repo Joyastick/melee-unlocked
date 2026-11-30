@@ -1801,6 +1801,7 @@ std::atomic<int> g_game_language{0};
 std::atomic<bool> g_cpu_20xx{false};   // "20XX CPUs", see hackpack_ai.cpp
 std::atomic<bool> g_freeze_fd{false};   // "Freeze Final Destination", see apply_freeze_final_destination
 std::atomic<int> g_tag_bind[4]{};   // MeleeVS "Tag Bind", see h_meleevs_tag_bind
+std::atomic<int> g_tag_agreed[4]{};   // MeleeVS lock-in: the Tag Bind each port plays online (0 until agreed)
 std::atomic<bool> g_hide_ko_explosions{false};   // "Hide KO explosions", see apply_ko_explosions
 std::atomic<bool> g_stage_file_modded{false};
 std::atomic<bool> g_stage_water{false};

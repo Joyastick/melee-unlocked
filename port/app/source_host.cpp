@@ -1894,7 +1894,8 @@ int32_t h_meleevs_tag_bind(int32_t port) {
   if (port < 0 || port > 3) return 0;
   auto& console = yougame::console::console_engine();
   if (console.active()) return console.config().tag_binds[port];
-  if (slippi::online::session_mode() >= 0 || source_p2p::requested()) return 0;
+  // A network match plays what the two players locked in (MU_MELEEVS_OP_READ pins it), 0 when nothing did.
+  if (slippi::online::session_mode() >= 0 || source_p2p::requested()) return host::g_tag_agreed[port].load(std::memory_order_relaxed);
   return host::g_tag_bind[port].load(std::memory_order_relaxed);
 }
 void h_hud_player(int32_t slot, int32_t present, int32_t damage, int32_t stocks, float tag_x, float tag_y,

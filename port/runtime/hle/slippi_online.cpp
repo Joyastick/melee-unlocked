@@ -681,7 +681,16 @@ bool discord_join_pending() {
 
 // `why` matters only to a YouGame ranked set (yougame_link.h Leave): the game's own cleanup command
 // is the player leaving, the checks below drop a connection that broke or a match they refuse.
+// MeleeVS lock-in (mu_meleevs_wire.h): this player's assist pick, kept until the match ends. The peer's pick and
+// both Tag Binds live in the netplay client (the peer's) and host::g_tag_agreed (what each port plays).
+static struct { bool set = false; uint8_t ckind = 0, color = 0, bind = 0, port = 0; } g_meleevs_local;
+static void meleevs_reset() {
+  g_meleevs_local = {};
+  for (auto& a : host::g_tag_agreed) a.store(0, std::memory_order_relaxed);
+}
+
 void cleanup_connection(yougame::Leave why = yougame::Leave::Lost) {
+  meleevs_reset();   // the next match brings its own assists
   g_lobby_six = false;   // the next match's state sets it again
   g_slippi_link.cancel([](const char* line) { host::log("%s", line); });
   // The match-state poll sets it after this cleanup; a game that ended because the opponent went keeps it
@@ -3913,6 +3922,39 @@ static bool pick_preview_command(const uint8_t* p, uint32_t n, std::vector<uint8
   return mu_pick_preview_reply_encode(slots, q.data(), q.size()) == MU_PICK_PREVIEW_REPLY;
 }
 
+// MeleeVS solo vs solo Tag lock-in (mu_meleevs_wire.h), private native ABI. SET sends this player's assist to the
+// peer; READ answers both sides once the peer's has arrived and pins each port's Tag Bind for the match; CLEAR forgets.
+static bool meleevs_command(const uint8_t* p, uint32_t n, std::vector<uint8_t>& q) {
+  if (!command_payload_valid(MU_MELEEVS_COMMAND, p, n)) return false;
+  if (p[0] == MU_MELEEVS_OP_CLEAR) { meleevs_reset(); return true; }
+  if (!g_netplay) { q.assign(p[0] == MU_MELEEVS_OP_READ ? MU_MELEEVS_READ_REPLY : 1, 0); return true; }
+  const uint8_t port = (uint8_t)g_netplay->LocalPlayerPort();
+  if (p[0] == MU_MELEEVS_OP_SET) {
+    // Port 0 and 1 are sides 0 and 1; the local pad's bind is the one set for "port 1" in Settings.
+    const uint8_t bind = (uint8_t)std::clamp(host::g_tag_bind[0].load(std::memory_order_relaxed), 0, 11);
+    if (g_meleevs_local.set && g_meleevs_local.ckind == p[1] && g_meleevs_local.color == p[2] && g_meleevs_local.bind == bind &&
+        g_meleevs_local.port == port) { q.assign(1, 1); return true; }   // already sent: the game asks at every selection
+    const bool sent = g_netplay->SendMeleeVs(port, p[1], p[2], bind);
+    g_meleevs_local = sent ? decltype(g_meleevs_local){true, p[1], p[2], bind, port} : decltype(g_meleevs_local){};   // unsent: asked again
+    q.assign(1, sent ? 1 : 0);
+    return true;
+  }
+  // READ. shortcut: only ports 0 and 1 (a 1v1), the Direct and matchmaking shape; a Friends lobby's four seats need more.
+  q.assign(MU_MELEEVS_READ_REPLY, 0);
+  q[0] = MU_MELEEVS_VERSION;
+  uint8_t peer[3] = {};
+  const uint8_t other = port == 0 ? 1 : 0;
+  if (!g_meleevs_local.set || port > 1 || !g_netplay->RemoteMeleeVs(other, peer)) return true;
+  const uint8_t mine[3] = {g_meleevs_local.ckind, g_meleevs_local.color, g_meleevs_local.bind};
+  const uint8_t* side[2] = {port == 0 ? mine : peer, port == 0 ? peer : mine};
+  q[1] = 1;
+  for (int i = 0; i < 2; ++i) {
+    for (int j = 0; j < 3; ++j) q[2 + 3 * i + j] = side[i][j];
+    host::g_tag_agreed[i].store(side[i][2], std::memory_order_relaxed);
+  }
+  return true;
+}
+
 // The 4-door Friends lobby select (mu_lobby_wire.h), private native ABI. The screen's intents go to the
 // lobby's Control and run on the session's thread (the search, or the parked room's pump); READ and PEEK
 // answer what to draw (READ also takes a dropped lobby's parked room back, PEEK never does). Every other
@@ -4156,6 +4198,7 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
   if (cmd == MU_SQUAD_COMMAND) return squad_command(payload, payload_len, q);
 #endif
   if (cmd == MU_PICK_PREVIEW_COMMAND) return pick_preview_command(payload, payload_len, q);
+  if (cmd == MU_MELEEVS_COMMAND) return meleevs_command(payload, payload_len, q);
   if (cmd == MU_LOBBY_COMMAND) return lobby_command(payload, payload_len, q);
   if (!valid_command_payload(cmd, payload, payload_len)) {
     host::log("slippi: invalid payload for command %02X (%u bytes)", cmd, payload_len);

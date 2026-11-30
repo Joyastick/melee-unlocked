@@ -9,6 +9,7 @@
  * MELEE_MELEEVS_ASSISTS=<kind>:<color>,<kind>:<color> (the same on both machines) stands in. */
 void mu_meleevs_online_set_assist(int side, int ckind, int color);
 void mu_meleevs_online_clear(void);
+void mu_meleevs_online_lock_in(void);
 
 /* Turns the negotiated 1v1 start data into the Tag match: teams on, each human with a CPU assist on
  * the same team in slot 2 or 3. Idempotent and derived only from the exchanged setup, so both machines
