@@ -349,6 +349,18 @@ index 96fc0c3..eccade5 100644
      memzero(un_804D6D70, i = sizeof(un_804D6D70));
      un_804D6D68 = (gobj = un_802FD4C8_inline(15));
      cobj = lb_80013B14((HSD_CameraDescPerspective*) (&nametag_CObjDesc));
+diff --git a/src/melee/mn/forward.h b/src/melee/mn/forward.h
+index 80760d8..ef91db0 100644
+--- a/src/melee/mn/forward.h
++++ b/src/melee/mn/forward.h
+@@ -164,6 +164,7 @@ typedef enum VsMenuSelection {
+     SEL_VS_SPECIAL = 2,
+     SEL_VS_RULES = 3,
+     SEL_VS_NAME = 4,
++    SEL_VS_MELEEVS = 5, /* MeleeVS (MU_MELEEVS): a sixth row, hand-added */
+ } VsMenuSelection;
+ 
+ typedef enum SpecialVsMenuSelection {
 diff --git a/src/melee/mn/mncharsel.c b/src/melee/mn/mncharsel.c
 index 72953a9..8adf624 100644
 --- a/src/melee/mn/mncharsel.c
@@ -679,3 +691,99 @@ index 72953a9..8adf624 100644
  #ifdef MU_NATIVE
      /* SlippiCSS.dat's load (InitOnlineCSS): chat settings (C3). */
      mu_slippi_chat_enter();
+diff --git a/src/melee/mn/mnmain.c b/src/melee/mn/mnmain.c
+index 3a07df6..590a1b0 100644
+--- a/src/melee/mn/mnmain.c
++++ b/src/melee/mn/mnmain.c
+@@ -327,6 +327,9 @@ static AnimLoopSettings mn_803EB480 = { 3500, 3549, 3520 };
+ static AnimLoopSettings mn_803EB48C[] = {
+     { 700, 749, 720 }, { 750, 799, 770 }, { 800, 849, 820 },
+     { 850, 899, 870 }, { 900, 949, 920 },
++#if MU_MELEEVS  /* MeleeVS: SEL_VS_MELEEVS previews the Melee character select, as the first row does */
++    { 700, 749, 720 },
++#endif
+ };
+ 
+ static AnimLoopSettings mn_803EB4C8[] = {
+@@ -373,7 +376,11 @@ static AnimLoopSettings mn_803EB5E8[] = {
+ 
+ static u16 mn_803EB660[] = { 0x81, 0x82, 0x83, 0x84, 0x85, 0x00 };
+ static u16 mn_803EB66C[] = { 0x86, 0x87, 0x88, 0x89, 0x8A, 0x00 };
++#if MU_MELEEVS  /* MeleeVS: the sixth row's words are replaced in mn_80229A7C; the stream must be a real one */
++static u16 mn_803EB678[] = { 0x8E, 0x8F, 0x90, 0x91, 0x92, 0x92 };
++#else
+ static u16 mn_803EB678[] = { 0x8E, 0x8F, 0x90, 0x91, 0x92, 0x00 };
++#endif
+ static u16 mn_803EB684[] = { 0x9A, 0x9B, 0x9C, 0x9D, 0x9D, 0x9E };
+ static u16 mn_803EB690[] = { 0x9F, 0xA0, 0xA1, 0xA2, 0xA3, 0x00 };
+ 
+@@ -432,7 +439,11 @@ MenuKindData mn_803EB6B0
+         mn_803EB48C,
+         40,
+         mn_803EB678,
++#if MU_MELEEVS  /* MeleeVS: a sixth row, SEL_VS_MELEEVS */
++        0x06,
++#else
+         0x05,
++#endif
+         mn_8022D594,
+     },
+     {
+@@ -911,6 +922,9 @@ static void mn_80229A7C(MainMenuData* data, MenuKind menu_kind, int selection)
+         if (menu_kind == MENU_KIND_8) mu_online_pages_describe(text, selection);
+         /* An m-ex disc's own row under VS Mode and its menu: the disc's words (shim/mu_mex_menu.c). */
+         mu_mex_games_describe(text, menu_kind, selection);
++#if MU_MELEEVS
++        mu_meleevs_vs_describe(text, menu_kind, selection);   /* meleevs/mu_meleevs_menu.c */
++#endif
+ #endif
+     }
+ }
+@@ -1690,6 +1704,9 @@ HSD_GObj* mn_8022B3A0(u8 state)
+             if (mu_slippi_menu_label_kind(i))
+                 mu_slippi_friends_label(jobj.value, menu_kind, i, 0);
+             mu_mex_games_label(jobj.value, menu_kind, i);   /* shim/mu_mex_menu.c */
++#if MU_MELEEVS
++            mu_meleevs_vs_label(jobj.value, menu_kind, i);   /* meleevs/mu_meleevs_menu.c */
++#endif
+ #endif
+             if (i == hovered_selection) {
+                 HSD_JObjReqAnimAll(
+@@ -2821,6 +2838,15 @@ void mn_8022D594(HSD_GObj* gp)
+             mnName_8023AC40();
+             HSD_GObjFree(gp);
+             break;
++#if MU_MELEEVS  /* MeleeVS */
++        case SEL_VS_MELEEVS:
++            sfxForward();
++            mu_meleevs_menu_pick(); /* meleevs/mu_meleevs.c: this Melee VS is MeleeVS's Tag Battle */
++            data = gm_GetCurrentSceneExitData();
++            data->pending_mode = GM_VS;
++            gm_801A4B60();
++            break;
++#endif
+         }
+     } else if (buttons & MenuInput_Back) {
+         sfxBack();
+@@ -2839,13 +2865,21 @@ void mn_8022D594(HSD_GObj* gp)
+     } else if (buttons & MenuInput_Up) {
+         sfxMove();
+         if ((VsMenuSelection) mn_804A04F0.hovered_selection == SEL_VS_MELEE) {
++#if MU_MELEEVS  /* MeleeVS: the last row is the sixth */
++            mn_804A04F0.hovered_selection = SEL_VS_MELEEVS;
++#else
+             mn_804A04F0.hovered_selection = SEL_VS_NAME;
++#endif
+         } else {
+             mn_804A04F0.hovered_selection--;
+         }
+     } else if (buttons & MenuInput_Down) {
+         sfxMove();
++#if MU_MELEEVS  /* MeleeVS: the last row is the sixth */
++        if ((VsMenuSelection) mn_804A04F0.hovered_selection == SEL_VS_MELEEVS) {
++#else
+         if ((VsMenuSelection) mn_804A04F0.hovered_selection == SEL_VS_NAME) {
++#endif
+             mn_804A04F0.hovered_selection = SEL_VS_MELEE;
+         } else {
+             mn_804A04F0.hovered_selection++;

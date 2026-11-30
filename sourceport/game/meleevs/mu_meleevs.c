@@ -28,6 +28,7 @@ int TagAssist_HostTagBind(u8 controller_slot)
  * a network session (both sides then play plain Melee, whatever build each runs) and in a replay. */
 static int s_online; /* an online Tag match is set up (mu_meleevs_online_start) */
 static int s_host_dirty; /* the host holds a pick or pinned binds of ours: tell it to forget them at match end */
+static int s_menu_pick; /* the VS Mode menu's MeleeVS row chose this Melee VS (mu_meleevs_menu_pick) */
 
 /* First character of MELEE_MELEEVS_TAG (0 if unset), read once: the online hooks run in every match and must
  * cost a plain one nothing. shortcut: the Tag Battle menu entry and the Friends room replace this switch. */
@@ -51,7 +52,13 @@ static int offline(void)
  * port's MELEE VS menu entry; port that menu (mn/mnmain.c) to replace this switch. */
 static int wanted(void)
 {
-    return tag_env() == '1' && offline();
+    return (s_menu_pick || tag_env() == '1') && offline();
+}
+
+/* The VS Mode menu's MeleeVS row: this Melee VS is Tag Battle (mnmain.c). Backing out to the menus clears it. */
+void mu_meleevs_menu_pick(void)
+{
+    s_menu_pick = 1;
 }
 
 /* onEnterCss (gm/gmvsmode.c): the first VS CSS turns Tag Battle on, which opens the preset 2v2
@@ -70,6 +77,7 @@ void mu_meleevs_enter_css(void)
 void mu_meleevs_exit_css(int back_to_menu)
 {
     if (back_to_menu) {
+        s_menu_pick = 0;
         TagAssist_LeaveTagBattle();
     }
 }
