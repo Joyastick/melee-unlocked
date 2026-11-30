@@ -1,5 +1,6 @@
 // Host services: memory, disc, boot, event delivery, time, MMIO, logging.
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "mu_plugin.h"
 #include "test_env.h"
 #ifdef YOUGAME_AGENT_TEST_HOOK
 #include "yougame_agent_paths.h"
@@ -22,6 +23,7 @@
 #include "guest_heap_trace.h"
 #include "disc_fst_paths.h"
 #include "startup_clock.h"
+#include "restart_args.h"
 #include <windows.h>
 #include <psapi.h>
 #include <bcrypt.h>
@@ -1389,12 +1391,30 @@ void request_user_exit() {
 }
 static void (*g_before_restart)() = nullptr;
 void set_before_restart(void (*hook)()) { g_before_restart = hook; }
-void request_restart() {
+static std::vector<source_port::restart_args::Pair> g_restart_without;   // restart_without
+void restart_without(const std::string& flag, const std::filesystem::path& path, bool without) {
+  std::error_code ec;
+  const std::filesystem::path full = std::filesystem::absolute(path, ec);
+  const std::wstring wflag(flag.begin(), flag.end()), value = (ec ? path : full).wstring();
+  std::vector<source_port::restart_args::Pair> kept;
+  for (auto& p : g_restart_without)
+    if (!(p.first == wflag && source_port::restart_args::same_path(p.second, value, L""))) kept.push_back(p);
+  if (without) kept.push_back({wflag, value});
+  g_restart_without = std::move(kept);
+}
+void request_restart(const std::string& extra_arguments) {
   // Start the replacement first and only then ask for a clean shutdown: if the launch fails there
   // is nothing to recover to, so the running game is left alone rather than closed into nothing.
   wchar_t exe[MAX_PATH];
   if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) { log("restart: cannot find this executable"); return; }
   std::wstring cmd = GetCommandLineW();
+  if (!g_restart_without.empty()) {
+    std::error_code ec;
+    const std::wstring before = cmd;
+    cmd = source_port::restart_args::without_pairs(cmd, g_restart_without, std::filesystem::current_path(ec).wstring());
+    if (cmd != before) log("restart: the mods switched off on the Mods page are left out of the new command line");
+  }
+  if (!extra_arguments.empty()) cmd += L" " + std::wstring(extra_arguments.begin(),extra_arguments.end());
   // The replacement reads the shader and pipeline caches as it starts: write them first.
   ::gx::cache_store::flush_all("relaunch", std::chrono::milliseconds(3000));
   if (g_before_restart) g_before_restart();
@@ -3305,7 +3325,7 @@ static void publish_lobby_status() {
   }
 }
 
-void publish_lobby_result(int winner_index, int end_method, int lras, const uint8_t* placements) {
+void publish_lobby_result(int winner_index, int end_method, int lras, const uint8_t* placements, int placement_count) {
   // session(): the app, or a YouGame row picked under Melee Unlocked's launcher (active() is the app only:
   // under the launcher no result ever reached the room, so Ranked sets went unrecorded).
   if (yougame::session() && slippi::online::session_mode() >= 0) {
@@ -3315,7 +3335,7 @@ void publish_lobby_result(int winner_index, int end_method, int lras, const uint
     end.lras = lras;
     if (placements) {
       end.has_placements = true;
-      for (int i = 0; i < 4; ++i) end.placements[i] = placements[i];
+      for (int i = 0; i < placement_count && i < 6; ++i) end.placements[i] = placements[i];
     }
     const auto facts = slippi::online::last_game_facts();
     end.stage = facts.stage;
@@ -3849,6 +3869,7 @@ void retrace() {
     std::memset(g_sim_costs, 0, sizeof g_sim_costs);
   }
   slippi::poll_options();
+  mu_plugin::tick();   // a plugin's frame (SHFFL: Together with the room); nothing without one
   check_mod_code_writes();
   {
     // Gameplay for the audio output's Auto mode: a match whose frame counter moves, past its first

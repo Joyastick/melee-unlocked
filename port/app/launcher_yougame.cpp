@@ -71,6 +71,7 @@ std::string g_build_json = "{}";
 // The first GitHub release whose YouGame rows play in YouGame's pools: none older can be restarted into.
 const char* const kFirstYouGameRelease = "0.9.212";
 std::vector<Allowed> g_allowed;     // the builds YouGame allows, as last read
+Allowed g_listed_older;             // this build not listed: the newest listed release older than it (listed_older)
 Allowed g_behind;                    // the release to offer, version empty when none
 std::function<std::string(const Allowed&, const std::string&)> g_restart_older;
 std::function<void()> g_open_connect;   // muOpenConnect (set_open_connect)
@@ -320,10 +321,11 @@ bool newer(const std::string& a, const std::string& b) {
 Backend real_backend() {
   Backend b;
   b.behind = [] { return behind(); };
+  b.listed_older = [] { return listed_older(); };
   b.restart_older = [](const std::string& mode) {
     Allowed target;
     std::function<std::string(const Allowed&, const std::string&)> handler;
-    { std::lock_guard<std::mutex> lock(g_mutex); target = g_behind; handler = g_restart_older; }
+    { std::lock_guard<std::mutex> lock(g_mutex); target = g_behind.version.empty() ? g_listed_older : g_behind; handler = g_restart_older; }
     if (target.version.empty()) return std::string("YouGame allows this version now. Search again.");
     if (!target.restart) return std::string("That version cannot be started from here.");
     return handler ? handler(target, mode) : std::string("This launcher cannot switch versions.");
@@ -713,6 +715,7 @@ AppSignIn sign_in_app(bool may_start, const std::string& version, std::string* d
       {
         std::lock_guard<std::mutex> lock(g_mutex);
         if (g_session.web || g_env.id != e.id) { step("signed in on this launcher meanwhile"); return AppSignIn::kSignedIn; }
+        if (!may_start && g_app_choice == 0) { step("Disconnect was chosen meanwhile"); return AppSignIn::kSignedOut; }
         g_session = s;
         g_app_choice = 1;   // the launcher starts the app quietly next time, to take this account again
       }
@@ -888,12 +891,18 @@ std::string native_build_from_listing(const std::string& page, const std::string
   std::string b;
   for (char c : page) if (c != '\\') b += c;
   static const std::string kLatest = "\"latest\":{", kTitle = "\"title\":\"Melee Unlocked ";
-  const size_t latest = b.find(kLatest);
-  if (latest == std::string::npos) return found;
-  const size_t close = b.find('}', latest), title = b.find(kTitle, latest);
-  if (title == std::string::npos || (close != std::string::npos && title > close)) return found;
-  const size_t v = title + kTitle.size(), v_end = b.find('"', v);
-  if (v_end == std::string::npos || b.compare(v, v_end - v, version) != 0) return found;
+  // 11-27: the page says "latest":null and names its current release as the game's version instead
+  // ("version":"v1.0.34", the release tag); its numbered builds are still that release's records. Read only the
+  // old way, every launcher Doubles home was refused as "not listed yet" (a player's 1.0.34 log, 11-27).
+  const bool named_as_version = b.find("\"version\":\"v" + version + "\"") != std::string::npos;
+  if (!named_as_version) {
+    const size_t latest = b.find(kLatest);
+    if (latest == std::string::npos) return found;
+    const size_t close = b.find('}', latest), title = b.find(kTitle, latest);
+    if (title == std::string::npos || (close != std::string::npos && title > close)) return found;
+    const size_t v = title + kTitle.size(), v_end = b.find('"', v);
+    if (v_end == std::string::npos || b.compare(v, v_end - v, version) != 0) return found;
+  }
   long best = -1;
   for (const ListedBuild& r : builds) {
     if (r.platform != platform || r.version.empty() || r.version.size() > 9 ||
@@ -1022,7 +1031,10 @@ void pool_refresh();
 void refresh_allowed(const std::string& current_version, const std::wstring& exe, const std::wstring& game_library) {
   pool_refresh();   // which pool this build's YouGame rows search
   std::vector<Allowed> allowed = allowed_builds();
-  if (allowed.empty()) allowed = allowed_from_releases();
+  // Not the public mirror's newest tag: it stopped at 0.9.220 while YouGame plays every release since, and the Play page
+  // said "YouGame has not added 1.0.47 yet ... plays on 0.9.220" (owner 11-30). With no list from YouGame itself,
+  // nothing is assumed: the panel shows only when YouGame names its builds, and goes when it lists this one.
+  (void)&allowed_from_releases;
   const std::string exe_hash = sha256_file(exe), game_hash = sha256_file(game_library);
   Allowed offer;
   bool current_ok = allowed.empty();   // nothing known: the search goes ahead as it is
@@ -1031,10 +1043,22 @@ void refresh_allowed(const std::string& current_version, const std::wstring& exe
   // build catches up; nothing older is offered.
   bool newest = !allowed.empty();
   for (const Allowed& a : allowed) if (!newer(current_version, a.version)) newest = false;
+  // YouGame refuses a release it does not list (player reports 11-29: Ranked and Unranked said "YouGame does not
+  // list Melee Unlocked 1.0.46 yet"): the newest listed release older than this one is where its modes play now.
+  Allowed listed_older;
+  bool listed = false;
+  for (const Allowed& a : allowed) {
+    if (a.version == current_version) listed = true;
+    if (!newer(current_version, a.version) || newer(kFirstYouGameRelease, a.version)) continue;
+    if (listed_older.version.empty() || newer(a.version, listed_older.version)) listed_older = a;
+  }
+  if (listed) listed_older = Allowed{};
+  if (!listed_older.version.empty()) listed_older.restart = true;
   if (newest) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_allowed = allowed;
     g_behind = Allowed{};
+    g_listed_older = listed_older;
     return;
   }
   for (Allowed a : allowed) {
@@ -1053,6 +1077,7 @@ void refresh_allowed(const std::string& current_version, const std::wstring& exe
   // version YouGame does not list still plays: nothing is reported behind.
   (void)current_ok; (void)offer;
   g_behind = Allowed{};
+  g_listed_older = listed_older;
 }
 
 // The pool the game is told (bridge hello). Read when the launcher learns its build (refresh_allowed) and
@@ -1091,6 +1116,11 @@ bool listed_current() {
 }
 
 Allowed behind() { std::lock_guard<std::mutex> lock(g_mutex); return g_behind; }
+Allowed listed_older() {
+  // Test runs: MELEE_LAUNCHER_TEST_LISTED_OLDER=<version> shows the Play page as while YouGame has not listed this release.
+  if (std::getenv("MELEE_LAUNCHER_TEST")) if (const char* t = std::getenv("MELEE_LAUNCHER_TEST_LISTED_OLDER")) return Allowed{t, "", ""};
+  std::lock_guard<std::mutex> lock(g_mutex); return g_listed_older;
+}
 std::string file_sha256(const std::wstring& path) { return sha256_file(path); }
 
 void set_restart_older(std::function<std::string(const Allowed&, const std::string&)> handler) {
@@ -1192,6 +1222,11 @@ BridgeReply handle(const HttpRequest& request, const std::vector<std::string>& t
         const Allowed older = backend.behind();
         if (!older.version.empty()) result["behind"] = {{"version", older.version}, {"restart", older.restart}};
       }
+      // This release not listed yet: the release whose YouGame modes play now, for the game's words and Start.
+      if (backend.listed_older) {
+        const Allowed older = backend.listed_older();
+        if (!older.version.empty()) result["listedOlder"] = {{"version", older.version}, {"restart", older.restart}};
+      }
       // The version whose rooms the game searches ("" or absent: every release's shared key).
       if (const std::string pool = pool_now(); !pool.empty()) result["pool"] = pool;
       return reply(200, {{"ok", true}, {"result", result}});
@@ -1236,6 +1271,8 @@ BridgeReply handle(const HttpRequest& request, const std::vector<std::string>& t
                 {"build", parse_or_empty(build_json)}};
       if (const std::string nb = listed_build_id(parse_or_empty(build_json).value("version", std::string())); !nb.empty())
         body["native_build"] = nb;
+      // Six seats (Triples, yougame_friends.h lobby_hold): passed on in the room's lobby for YouGame to grant or refuse.
+      if (players == 4 && q.value("seats", 0) == 6) body["lobby"]["seats"] = 6;
       // Launcher copies have no YouGame links of their own (the app's): said on the ticket for YouGame, and by
       // the game to the other seats (its word), so every seat of its match connects over direct UDP.
       body["links"] = false;
@@ -1291,8 +1328,10 @@ BridgeReply handle(const HttpRequest& request, const std::vector<std::string>& t
       // A room named by its code is a private room (a friend's room, a held lobby or home), never a queue.
       if (!ranked && q.count("room") && q["room"].is_string() && !q.count("queue")) body["queue"] = "private";
       if (q.count("lobby")) body["lobby"] = q["lobby"];
+      if (!ranked && q.value("public", false) && q.count("room") && q.count("lobby")) body["public"] = true;
       if (q.count("direct") && q["direct"].is_string()) body["direct"] = q["direct"];
       if (q.count("room") && q["room"].is_string()) body["room"] = q["room"];
+      if (q.count("world") && q["world"].is_string()) body["world"] = q["world"];   // a persistent world (player-mains)
       if (q.value("afterMatch", std::string()) == "stay") body["after_match"] = "stay";
 #ifdef MELEE_DOUBLES
       if (q.value("teamsLobby",json())==1) {
@@ -1317,6 +1356,33 @@ BridgeReply handle(const HttpRequest& request, const std::vector<std::string>& t
     return reply(200, error_json(e.what()));
   }
   return reply(200, {{"ok", false}, {"error", "Not supported by the Melee Unlocked launcher"}, {"code", "unsupported"}});
+}
+
+std::string sdk_request(const std::string& request_json, const std::string& version, int timeout_ms) {
+  const json request = json::parse(request_json);
+  if (account().app || request.value("type", std::string()) == "mpFriend") {
+    const auto response = app::social(staging_env(), version, {request}, timeout_ms);
+    const auto found = response.answers.find(request.value("type", std::string()));
+    if (found == response.answers.end()) throw std::runtime_error("Open YouGame to invite a friend, or use Copy code to share this room.");
+    // A room's Invite is YouGame's friend picker, which only the YouGame app has; its refusal ("the player didn't
+    // approve this") was all the player saw (owner 11-27). The way that always works is said with it.
+    if (!found->second.value("ok", false) && request.value("type", std::string()) == "mpFriend")
+      throw std::runtime_error(found->second.value("error", std::string("YouGame refused the invite.")) +
+                               " Or share the room code (Copy code): your friend types it in Join.");
+    if (!found->second.value("ok", false))
+      throw std::runtime_error(found->second.value("error", std::string("YouGame refused the room request.")));
+    return found->second.value("result", json::object()).dump();
+  }
+  HttpRequest http;
+  http.method = "POST"; http.path = "/sdk"; http.body = request_json;
+  http.headers["authorization"] = "Bearer launcher-room";
+  http.headers["host"] = "127.0.0.1:0";
+  std::string build;
+  { std::lock_guard<std::mutex> lock(g_mutex); build = g_build_json; }
+  const json response = json::parse(handle(http, {"launcher-room"}, 0, real_backend(), build).body);
+  if (!response.value("ok", false))
+    throw std::runtime_error(response.value("error", std::string("YouGame refused the room request.")));
+  return response.value("result", json::object()).dump();
 }
 
 }  // namespace launcher::yougame

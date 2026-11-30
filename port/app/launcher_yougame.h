@@ -116,6 +116,8 @@ int site_get(const std::string& path, std::string* body);
 bool start_bridge(std::string* error);
 std::string bridge_url();
 std::string new_launch_token();
+// Launcher room requests use the currently connected account, including the app's account.
+std::string sdk_request(const std::string& request_json, const std::string& version, int timeout_ms = 15000);
 // The files of the build about to start: their SHA-256 goes with every ticket (build check).
 void set_build(const std::string& version, const std::wstring& exe, const std::wstring& game_library);
 
@@ -135,6 +137,9 @@ struct ListedBuild { std::string id, version, platform; };
 std::vector<ListedBuild> listed_builds(const std::string& page);
 std::string native_build_from_listing(const std::string& page, const std::string& version, const char* platform);
 Allowed behind();                         // version empty: this build is allowed, or nothing is known
+// The newest release YouGame lists that is older than this build, when YouGame does not list this one (a new
+// release, until YouGame adds it: YouGame refuses its modes meanwhile). version empty: listed, or nothing known.
+Allowed listed_older();
 // The game asked to restart in the older release for a YouGame mode ("ranked" or "direct"). The
 // launcher answers "" when it will start that release once the game has closed, else why not yet.
 std::string file_sha256(const std::wstring& path);   // lowercase hex, "" when unreadable
@@ -161,6 +166,7 @@ struct Backend {
   std::function<std::string(const std::string& mode)> rank;
   std::function<std::string(const std::string& body_json)> ticket;
   std::function<Allowed()> behind;   // may be empty
+  std::function<Allowed()> listed_older;   // may be empty: this release not listed, the one whose modes play
   std::function<std::string()> room_code;   // tests: the code of a held room; empty = a random one
   std::function<std::string(const std::string& mode)> restart_older;   // "" accepted, else why not
   std::function<bool()> open_connect;   // muOpenConnect: true when Connect was asked to open; may be empty

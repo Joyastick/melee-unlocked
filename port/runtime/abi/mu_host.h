@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-#define MU_HOST_API_VERSION 34
+#define MU_HOST_API_VERSION 39
 #define MU_GAME_API_VERSION 10
 #define MU_SLIPPI_RESPONSE_CAPACITY 4096u
 
@@ -441,13 +441,40 @@ typedef struct MuHostApi {
      * the name. `dx` is the robot's centre right of the tag's x and `width` the room the name left for
      * it, both in 640x480 units; width 0 when this tag has none. Display only. */
     void (*hud_pro_tag)(int32_t slot, float dx, float width);
-    /* Version 34. MeleeVS Tag Battle: the extra Tag Bind for controller port `port` 0..3, as the
+    /* Version 34. Control options (mu_controls.h): one byte of MU_CONTROL_* bits per player slot,
+     * slot 0 in the low byte. Asked once as each match starts (gm/gmvs.c, before the replay and the
+     * online match are set up) and kept for the whole match; the game applies a slot's bits only to a
+     * human slot. 0 keeps every decision the game's own. */
+    uint32_t (*control_flags)(void);
+    /* Version 35. Triples (five- and six-player VS, shim/mu_triples.c). The 5-6 player options,
+     * MU_TRIPLES_OPTION_* (display only, read live), and pads 5 and 6: the controllers assigned past
+     * the console's four ports, read once a frame beside pad_read; err nonzero when none is there. */
+    uint32_t (*triples_flags)(void);
+    void (*pad_read_extra)(MuPadStatus out[2]);
+    /* Version 36. Skins online (shim/mu_skin_visual.c): while online play or its replay runs the disc's
+     * own costume `dat_name` ("PlFxNr.dat"), the selected skin's own file for drawing only. Returns the
+     * game address of a copy in host memory outside every game heap and snapshot (0 when there is no
+     * skin to draw) and its length in *size; the game parses it as an archive in place. The copies
+     * stay until costume_visual_reset, which the game calls when it drops its costume files. */
+    uint32_t (*costume_visual)(const char* dat_name, uint32_t* size);
+    void (*costume_visual_reset)(void);
+    /* Version 37. A badge on a player slot's name tag (display only): 0 none, 1 the developer's account (the
+     * tag reads DEV in cycling rainbow colours in place of P1, shim/mu_pro_tag_robot.c). Asked each drawn frame. */
+    int32_t (*player_badge)(int32_t slot);
+    /* Version 38. Voice chat (display only): nonzero while that player slot's voice is heard now (this player's own
+     * while their microphone goes out). The name-tag pass draws a speaker above the tag (shim/mu_pro_tag_robot.c). */
+    int32_t (*player_voice)(int32_t slot);
+    /* Version 39. MeleeVS Tag Battle: the extra Tag Bind for controller port `port` 0..3, as the
      * kTagBind* values in melee/mod/tag_assist.h (0 off, 1 A, 2 B, 3 X, 4 Y, 5 Z, 6 L, 7 R, 8 Start,
      * 9 D-pad up, 10 D-pad left, 11 D-pad right). It changes the simulation, so the host answers
      * with the value every machine agreed on for that port (a Friends session pins them before frame
      * 0), or 0 in a network match that has none. */
     int32_t (*meleevs_tag_bind)(int32_t port);
 } MuHostApi;
+
+#define MU_TRIPLES_OPTION_TAGS        0x1u   /* P1-P6 markers stay up while five or six are alive */
+#define MU_TRIPLES_OPTION_HUD_FADE    0x2u   /* HUD Transparency in five- and six-player matches */
+#define MU_TRIPLES_OPTION_WIDE_CAMERA 0x4u   /* the camera may pull further out (offline) */
 
 /* Start each new sound in the sound frame being mixed now instead of the next one (5 ms sooner):
  * the game's sound callback owed at the end of a frame runs at the top of the next one, before

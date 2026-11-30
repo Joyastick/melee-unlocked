@@ -272,12 +272,14 @@ int mu_menu_camera_neutral_eye(float out[3])
     return out[0] != 0.0f || out[1] != 0.0f || out[2] != 0.0f;
 }
 
+HSD_CObj* mu_menu_cobj;   /* the menu's camera this frame (the Lobbies page places its rows facing it) */
 void mu_menu_camera(HSD_CObj* cobj, int tilted)
 {
     Vec3 v;
     if (cobj == NULL) {
         return;
     }
+    mu_menu_cobj = cobj;
     if (!tilted) {
         HSD_CObjGetEyePosition(cobj, &v);
         mu_menu_cam.cam[0] = v.x;
@@ -360,7 +362,7 @@ void mu_slippi_css_hand(int port, float x, float y)
     static int last = 0x7FFFFFFF;
     static int last_mode = -1;
     static unsigned char reply[4096];
-    unsigned char payload[5];
+    unsigned char payload[6];
     int mode;
     unsigned int got = 0;
     int ix, iy, packed, moved, lobby_select;
@@ -407,6 +409,8 @@ void mu_slippi_css_hand(int port, float x, float y)
     payload[2] = (unsigned char) (iy >> 8);
     payload[3] = (unsigned char) iy;
     payload[4] = (unsigned char) mode;
+    /* The select's own controller: an Arena Lobby's couch player joins from any other one (owner 11-28). */
+    payload[5] = (unsigned char) (ctrl_port != NULL ? (*ctrl_port & 3) : 0);
     mu_online_abi_command(CMD_ARENA_HAND, payload, sizeof payload, reply, sizeof reply, &got);
 }
 
@@ -480,6 +484,25 @@ static void squad_start_refused(void)
 /* HandleInputsOnCSS at fn_80262F44's `mnCharSel_804D6CF2 == 0 && START` test (only called when
  * mnCharSel_804D6CF2 == 0). Returns 1 when both players are ready: the caller continues into the
  * vanilla START path. */
+/* Tap jump off and tilt stick (controls_lines, below): the host's line, and the answer command. */
+#define CMD_CONTROLS 0xC9
+enum { CTL_NONE, CTL_ASKED, CTL_ALLOWED_OWN, CTL_WAITING, CTL_AGREED, CTL_DEFAULTS };
+static u8 ctl_line[8];
+static int st_controls = -1;
+static int st_controls_credit = 0;   /* the Squad Strike credit sits under the status lines */
+static int st_controls_spaced = -1;  /* the layout ctl_layout last set */
+
+static void controls_send(u8 action, u8 port)
+{
+    u8 q[2];
+    unsigned int got = 0;
+    q[0] = action;
+    q[1] = port;
+    if (mu_slippi_cmd(CMD_CONTROLS, q, 2, ctl_line, sizeof ctl_line, &got) != 0 || got != sizeof ctl_line) {
+        memset(ctl_line, 0, sizeof ctl_line);
+    }
+}
+
 int mu_slippi_css_inputs(unsigned int trigger)
 {
     MuSlippiMenuState* st = mu_slippi_state();
@@ -533,6 +556,24 @@ int mu_slippi_css_inputs(unsigned int trigger)
         u8 action = 1;
         mu_slippi_cmd(0xE7, &action, 1, NULL, 0, NULL);
         return 0;
+    }
+
+    /* Tap jump off and tilt stick: X allows the opponent's options, Y declines them, or Y asks for the
+     * default controls this match when they were allowed by this player's own (controls_lines). X and Y
+     * do nothing else on a connected character select; Z with them stays Z's. */
+    if (m->connection_state == MU_SLP_MM_CONNECTION_SUCCESS && (trigger & (HSD_PAD_X | HSD_PAD_Y)) &&
+        !(trigger & HSD_PAD_Z)) {
+        if (ctl_line[0] == CTL_ASKED) {
+            const int allow = (trigger & HSD_PAD_X) != 0;
+            controls_send(allow ? 1 : 2, ctl_line[1]);
+            lbAudioAx_80024030(allow ? 1 : 0);
+            return 0;
+        }
+        if (ctl_line[0] == CTL_ALLOWED_OWN && (trigger & HSD_PAD_Y)) {
+            controls_send(3, ctl_line[1]);
+            lbAudioAx_80024030(0);
+            return 0;
+        }
     }
 
     switch (m->connection_state) {
@@ -838,7 +879,9 @@ static void user_text_update(void)
     for (i = 0; i < 4; i++) {
         HSD_SisLib_803A70A0(user_text, i, (char*) "");
     }
-    if (mu_slippi_app_state() != MU_SLP_APP_LOGGED_IN) {
+    /* A YouGame select shows the YouGame name (the host sends it in the status) without a Slippi login too:
+     * 11-28 it showed no User block at all for a player signed in to YouGame only. */
+    if (mu_slippi_app_state() != MU_SLP_APP_LOGGED_IN && !(mu_slippi_pick_service() == 1 && mu_slippi_user_name()[0])) {
         return;
     }
     HSD_SisLib_803A70A0(user_text, 0, (char*) "User");
@@ -1028,6 +1071,100 @@ static void opponent_picks_line(const MuMatchState* m, char* out, size_t size)
     }
 }
 
+/* Tap jump off and tilt stick (port/runtime/host/controls.h) on the online character select, as one more
+ * step of Slippi's checklist: the host's line comes back from command 0xC9 every frame (state, the
+ * opponent's port, seconds left, their options, this player's), and X / Y answer it. */
+
+/* The font has no ASCII ? ( ): they are written as its Shift-JIS pairs (81 48, 81 69, 81 6A), as the + is.
+ * "Tilt stick", "Tap jump off and Tilt stick", "Tap jump off, Tilt stick and Auto L-cancel" */
+static int controls_names(unsigned bits, char* out, int size)
+{
+    const char* names[4];
+    int k = 0, i;
+    if (bits & MU_CONTROL_TAPJUMP_OFF) names[k++] = "Tap jump off";
+    if (bits & MU_CONTROL_TILT_STICK) names[k++] = "Tilt stick";
+    if (bits & MU_CONTROL_AUTO_LCANCEL) names[k++] = "Auto L-cancel";
+    if (bits & MU_CONTROL_20XX103) names[k++] = "20XX Melee 1" "\x81\x44" "03";   /* full-width period: the font draws ASCII "." like a comma */
+    out[0] = 0;
+    for (i = 0; i < k; i++) {
+        snprintf(out + strlen(out), size - (int) strlen(out), "%s%s",
+                 i == 0 ? "" : i == k - 1 ? " and " : ", ", names[i]);
+    }
+    return k;
+}
+
+/* Overrides the checklist's third line (and its spinner) and the D-pad hint while there is something to
+ * answer, and fills the controls line under them. Connected only; the error state shows its own lines. */
+/* With a control options line showing, the panel has five rows under the header: the three status
+ * lines move up a little and every row gets an even gap, so nothing reads cramped. Without one the
+ * panel is exactly Slippi's (line_y in mu_slippi_css_text_init). */
+static void ctl_layout(int on)
+{
+    static const f32 slippi_y[3] = { 52.0f, 75.0f, 98.0f };
+    static const f32 spaced_y[3] = { 46.0f, 67.0f, 88.0f };
+    static const f32 credit_y[3] = { 44.0f, 63.0f, 82.0f };
+    const f32* y = !on ? slippi_y : st_controls_credit ? credit_y : spaced_y;
+    int i;
+    if (on == st_controls_spaced || st_controls < 0) return;
+    st_controls_spaced = on;
+    for (i = 0; i < 3; i++) {
+        HSD_SisLib_803A746C(dt.text, ST_LINE1 + 2 * i, 90.0f, y[i]);
+        HSD_SisLib_803A746C(dt.text, ST_SPIN1 + 2 * i, 70.0f, y[i]);
+    }
+    HSD_SisLib_803A746C(dt.text, st_controls, 70.0f, st_controls_credit ? 101.0f : 110.0f);
+}
+
+static void controls_lines(u8 conn, const char* opp_name, const char* x_key, const char* y_key)
+{
+    char names[64], line[96];
+    int k;
+    if (conn != MU_SLP_MM_CONNECTION_SUCCESS) {
+        memset(ctl_line, 0, sizeof ctl_line);
+        if (st_controls >= 0) set_text(st_controls, "");
+        ctl_layout(0);
+        return;
+    }
+    controls_send(0, 0);
+    if (st_controls < 0) return;
+    k = controls_names(ctl_line[3], names, sizeof names);
+    switch (ctl_line[0]) {
+    case CTL_ASKED:
+        snprintf(line, sizeof line, k == 1 ? "Allow their %s\x81\x48" : "Allow their options\x81\x48", names);
+        set_text(ST_LINE3, line);
+        dt.spinner[2] = 1;
+        snprintf(line, sizeof line, "%s: %s", opp_name[0] ? opp_name : "Opponent", names);
+        set_text(st_controls, line);
+        if (ctl_line[2]) snprintf(line, sizeof line, "Press %s to allow, %s to decline \x81\x69%d\x81\x6A", x_key, y_key, ctl_line[2]);
+        else snprintf(line, sizeof line, "Press %s to allow, %s to decline", x_key, y_key);
+        set_text(ST_PRESS_D, line);
+        break;
+    case CTL_ALLOWED_OWN:
+        snprintf(line, sizeof line, k == 1 ? "Their %s: allowed" : "Their options: allowed", names);
+        set_text(ST_LINE3, line);
+        dt.spinner[2] = 2;
+        set_text(st_controls, k == 1 ? "You use it too" : "You use them too");
+        if (ctl_line[2]) snprintf(line, sizeof line, "Press %s for default controls \x81\x69%d\x81\x6A", y_key, ctl_line[2]);
+        else snprintf(line, sizeof line, "Press %s for default controls", y_key);
+        set_text(ST_PRESS_D, line);
+        break;
+    case CTL_WAITING:
+        set_text(st_controls, "Control options: waiting for an answer");
+        break;
+    case CTL_AGREED:
+        snprintf(line, sizeof line, "Options on: %s", names);
+        set_text(st_controls, line);
+        break;
+    case CTL_DEFAULTS:
+        set_text(st_controls, "Default controls this match");
+        break;
+    default:
+        set_text(st_controls, "");
+        break;
+    }
+    ctl_layout(ctl_line[0] == CTL_ASKED || ctl_line[0] == CTL_ALLOWED_OWN || ctl_line[0] == CTL_WAITING
+               || ctl_line[0] == CTL_AGREED || ctl_line[0] == CTL_DEFAULTS);
+}
+
 static void text_think(HSD_GObj* gobj)
 {
     MuSlippiMenuState* st = mu_slippi_state();
@@ -1038,7 +1175,7 @@ static void text_think(HSD_GObj* gobj)
     int updating;
     char rank_lines[6][128] = { { 0 } };
     /* The keys the prompts name: the bound key for a keyboard player, else the GameCube button. */
-    char z_key[16] = "Z", b_key[16] = "B", start_key[16] = "START", prompt[64];
+    char z_key[16] = "Z", b_key[16] = "B", start_key[16] = "START", x_key[16] = "X", y_key[16] = "Y", prompt[64];
     const char* s;
     int idx, i;
     u8 conn = m->connection_state;
@@ -1052,6 +1189,21 @@ static void text_think(HSD_GObj* gobj)
      * home brings the game back to it (holding B leaves sooner). */
     int doubles_waiting = doubles_teams() && conn < MU_SLP_MM_CONNECTION_SUCCESS;
     int doubles_closed = doubles_waiting && dt.doubles_connected && conn == MU_SLP_MM_IDLE;
+    /* In a Lobby (owner's pick L1, 11-29): the status block names it, says who fights now and the room's own
+     * line for this player (host CMD_YOUGAME_MENU 0x68, asked twice a second; empty out of a room). */
+    static char room_head[32], room_fight[48], room_note[64];
+    static int room_on;
+    if (dt.frame_counter % 30 == 0) {
+        static u8 room_buf[144];
+        u8 ask = 0x68;
+        unsigned int got = 0;
+        room_on = mu_slippi_cmd(0xEF, &ask, 1, room_buf, sizeof room_buf, &got) == 0 && got == sizeof room_buf && room_buf[0] != 0;
+        if (room_on) {
+            memcpy(room_head, room_buf, 31); room_head[31] = 0;
+            memcpy(room_fight, room_buf + 32, 47); room_fight[47] = 0;
+            memcpy(room_note, room_buf + 80, 63); room_note[63] = 0;
+        }
+    }
 
     (void) gobj;
     pick_preview_frame();
@@ -1059,6 +1211,8 @@ static void text_think(HSD_GObj* gobj)
         mu_host_button_label(*ctrl_port, HSD_PAD_Z, z_key, sizeof z_key);
         mu_host_button_label(*ctrl_port, HSD_PAD_B, b_key, sizeof b_key);
         mu_host_button_label(*ctrl_port, HSD_PAD_START, start_key, sizeof start_key);
+        mu_host_button_label(*ctrl_port, HSD_PAD_X, x_key, sizeof x_key);
+        mu_host_button_label(*ctrl_port, HSD_PAD_Y, y_key, sizeof y_key);
     }
     if (doubles_teams() && conn == MU_SLP_MM_CONNECTION_SUCCESS) {
         dt.doubles_connected = 1;
@@ -1131,6 +1285,7 @@ static void text_think(HSD_GObj* gobj)
         case MU_SLP_MODE_PARTY: set_header(header_service(conn), "Party"); break;
         default: set_text(ST_HEADER, "Error"); break;
         }
+        if (room_on) set_text(ST_HEADER, room_head);
     }
 
 #if MU_SQUAD
@@ -1155,6 +1310,10 @@ static void text_think(HSD_GObj* gobj)
                              conn == MU_SLP_MM_OPPONENT_CONNECTING ? "Found:" : "");
     set_text(ST_PLAYING_OPP, conn == MU_SLP_MM_CONNECTION_SUCCESS ||
                            conn == MU_SLP_MM_OPPONENT_CONNECTING ? opp_name : "");
+    if (room_on && room_fight[0] && conn != MU_SLP_MM_CONNECTION_SUCCESS && conn != MU_SLP_MM_OPPONENT_CONNECTING) {
+        set_text(ST_PLAYING_LABEL, "Now:");
+        set_text(ST_PLAYING_OPP, room_fight);
+    }
     if (conn == MU_SLP_MM_CONNECTION_SUCCESS && !p2p && !mu_ranked_practice()) {
         /* A keyboard has no D-pad: name its four chat keys (up, left, right, down) instead. */
         char du[16], dl[16], dr[16], dd[16], chat[80];
@@ -1319,7 +1478,8 @@ static void text_think(HSD_GObj* gobj)
                 action = "search";
             }
             snprintf(prompt, sizeof prompt, "Press %s to %s", start_key, action);
-            set_text(idx, prompt);
+            /* In a Lobby the room pairs its players itself: its own line, not a code to enter (L1). */
+            set_text(idx, room_on && room_note[0] && conn != MU_SLP_MM_CONNECTION_SUCCESS ? room_note : prompt);
             dt.spinner[1] = 1;
             goto spinners;
         }
@@ -1337,7 +1497,8 @@ static void text_think(HSD_GObj* gobj)
                 set_text_fmt(idx, "Connecting to %s", opp_name[0] ? opp_name :
                              generic ? "opponent" : opp_code);
             } else {
-                if (link_line[0]) set_text(idx, link_line);
+                if (room_on && room_note[0]) set_text(idx, room_note);
+                else if (link_line[0]) set_text(idx, link_line);
                 else set_text_fmt(idx, "Searching for %s", generic ? "opponent" : opp_code);
             }
         }
@@ -1345,6 +1506,7 @@ static void text_think(HSD_GObj* gobj)
     }
 
 spinners:
+    controls_lines(conn, opp_name, x_key, y_key);
     for (i = 0, idx = ST_SPIN1; i < 3; i++, idx += 2) {
         if (dt.spinner[i] == 1) {
             GXColor c = spinner_wait_color;
@@ -1374,6 +1536,7 @@ void mu_slippi_css_text_init(void)
     void* ud;
     HSD_Text* t;
     int i;
+    int credit = 0;
 
     /* Mode 2 adds the "Connect Code" rows; a peer-to-peer session has no code to show. */
     user_display_init(mu_slippi_state()->mode == MU_SLP_MODE_DIRECT && !mu_online_p2p_menus() ? 2 : 1);
@@ -1409,8 +1572,10 @@ void mu_slippi_css_text_init(void)
 #if MU_SQUAD
     /* Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026) */
     /* Direct too: a friend room may turn squads on after this screen opened (gmSquad_OnlineFriendJoin). */
-    if (gmSquad_OnlineChosen() || mu_slippi_state()->mode == MU_SLP_MODE_DIRECT)
-        create_subtext(t, &color_gray, 0.28f, 70.0f, 118.0f);   /* the credit: left-aligned with the header, under the status lines */
+    if (gmSquad_OnlineChosen() || mu_slippi_state()->mode == MU_SLP_MODE_DIRECT) {
+        create_subtext(t, &color_gray, 0.28f, 70.0f, 121.0f);   /* the credit: left-aligned with the header, under the status lines */
+        credit = 1;
+    }
 #endif
     if (mu_slippi_state()->mode == MU_SLP_MODE_RANKED && (mu_slippi_ranked_available() || mu_slippi_yougame_pick())) {
         for (i = 0; i < 5; i++) {
@@ -1418,6 +1583,11 @@ void mu_slippi_css_text_init(void)
         }
     }
     st_opp_picks = create_subtext(t, &color_white, 0.35f, -130.0f, -240.0f);  /* their picks */
+    /* Tap jump off and tilt stick: what the match plays, or who asks (controls_lines). */
+    /* In the gap under the status lines, above "Hold Z": the panel's border runs under the D-pad line. */
+    st_controls = create_subtext(t, &color_gray, 0.38f, 70.0f, credit ? 101.0f : 110.0f);
+    st_controls_credit = credit;
+    st_controls_spaced = -1;
 }
 
 /* ---- chat (mu_slippi_chat.c): the CSS data table as SlippiCSS.dat reads it ---- */
