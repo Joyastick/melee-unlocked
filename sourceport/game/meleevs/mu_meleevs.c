@@ -27,7 +27,6 @@ int TagAssist_HostTagBind(u8 controller_slot)
 /* Tag Battle changes the simulation and MU's online setup does not carry it yet, so it stays off in
  * a network session (both sides then play plain Melee, whatever build each runs) and in a replay. */
 static int s_online; /* an online Tag match is set up (mu_meleevs_online_start) */
-static int s_host_dirty; /* the host holds a pick or pinned binds of ours: tell it to forget them at match end */
 static int s_menu_pick; /* the VS Mode menu's MeleeVS row chose this Melee VS (mu_meleevs_menu_pick) */
 
 /* First character of MELEE_MELEEVS_TAG (0 if unset), read once: the online hooks run in every match and must
@@ -103,7 +102,7 @@ void mu_meleevs_enter_vs(StartMeleeData* start)
 }
 
 /* Online solo vs solo Tag: each human brings one CPU assist. Both machines hold the same two picks
- * (the host's lock-in exchange, mu_meleevs_wire.h), so the start data they derive
+ * (the room's setup), so the start data they derive
  * matches without sending the whole struct. */
 #include <melee/mn/types.h>
 #include "mu_meleevs.h"
@@ -120,64 +119,24 @@ void mu_meleevs_online_set_assist(int side, int ckind, int color)
     s_assist[side].color = color;
 }
 
-#include <mu_meleevs_wire.h>
-int mu_slippi_command(u8 command, const u8* payload, unsigned int size, u8* response, unsigned int capacity,
-                      unsigned int* got);
-
-
 void mu_meleevs_online_clear(void)
 {
-    u8 op = MU_MELEEVS_OP_CLEAR;
-    int dirty = s_host_dirty;
     s_assist[0].set = s_assist[1].set = 0;
-    s_host_dirty = 0;
-    if (dirty) {
-        mu_slippi_command(MU_MELEEVS_COMMAND, &op, 1, NULL, 0, NULL); /* the host forgets both picks and the binds */
-    }
     if (s_online) {
         s_online = 0;
         TagAssist_LeaveTagBattle();
     }
 }
 
-/* Character select lock-in (mu_slippi_set_selections): tell the host this player's assist, which sends it to the
- * peer. shortcut: the pick comes from MELEE_MELEEVS_ASSIST="<kind>:<color>" until the online select has an assist
- * picker; without it no pick is sent and the match is plain 1v1. */
-void mu_meleevs_online_lock_in(void)
+/* shortcut: MELEE_MELEEVS_ASSISTS="<kind>:<color>,<kind>:<color>" stands in for the Friends room's setup. */
+static void env_assists(void)
 {
-    const char* v;
-    int kind, color;
-    u8 msg[3], ok = 0; /* the reply is ignored: a pick the host could not send yet is sent again by the next call */
-    unsigned int got = 0;
-    if (tag_env() == 0) {
-        return; /* not a MeleeVS run: nothing below is touched */
+    const char* v = getenv("MELEE_MELEEVS_ASSISTS");
+    int k0, c0, k1, c1;
+    if (v != NULL && !s_assist[0].set && sscanf(v, "%d:%d,%d:%d", &k0, &c0, &k1, &c1) == 4) {
+        mu_meleevs_online_set_assist(0, k0, c0);
+        mu_meleevs_online_set_assist(1, k1, c1);
     }
-    v = getenv("MELEE_MELEEVS_ASSIST");
-    if (v == NULL || sscanf(v, "%d:%d", &kind, &color) != 2) {
-        return;
-    }
-    msg[0] = MU_MELEEVS_OP_SET;
-    msg[1] = (u8) kind;
-    msg[2] = (u8) color;
-    s_host_dirty = 1;
-    mu_slippi_command(MU_MELEEVS_COMMAND, msg, sizeof msg, &ok, 1, &got); /* the host sends it once per pick */
-}
-
-/* Both players' picks, once the peer's has arrived (the host answers ready). Idempotent. */
-static void host_assists(void)
-{
-    u8 op = MU_MELEEVS_OP_READ, r[MU_MELEEVS_READ_REPLY];
-    unsigned int got = 0;
-    if (s_assist[0].set) {
-        return;
-    }
-    s_host_dirty = 1; /* a READ pins the binds in the host */
-    if (mu_slippi_command(MU_MELEEVS_COMMAND, &op, 1, r, sizeof r, &got) != 0 ||
-        got != MU_MELEEVS_READ_REPLY || r[0] != MU_MELEEVS_VERSION || r[1] != 1) {
-        return;
-    }
-    mu_meleevs_online_set_assist(0, r[2], r[3]);
-    mu_meleevs_online_set_assist(1, r[5], r[6]);
 }
 
 int mu_meleevs_online_assist(int slot, int* ckind, int* color)
@@ -196,7 +155,7 @@ int mu_meleevs_online_start(StartMeleeData* start)
     if (tag_env() == 0) { /* shortcut: the online menu row replaces this switch */
         return 0;
     }
-    host_assists();
+    env_assists();
     if (!s_assist[0].set || !s_assist[1].set || start->players[0].slot_type != Gm_PKind_Human ||
         start->players[1].slot_type != Gm_PKind_Human) {
         return 0;

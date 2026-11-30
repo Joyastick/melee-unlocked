@@ -22,7 +22,6 @@
 #include "early_input_rules.h"
 #include "../abi/mu_setup_hash.h"
 #include "../abi/mu_pick_preview.h"
-#include "../abi/mu_meleevs_wire.h"
 #include "../abi/mu_friends_lobby.h"
 #if MU_SQUAD
 // Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026)
@@ -115,9 +114,6 @@ enum NetMsg : uint8_t {
   // Melee Unlocked only: one 20 ms frame of proximity voice chat (host/voice_wire.h), in a YouGame match only,
   // sent only to a peer whose build message carried MU_BUILD_CAPS4_VOICE. Unreliable, on the pads' channel.
   NP_MSG_MU_VOICE = 0xED,
-  // Melee Unlocked only: MeleeVS solo vs solo Tag lock-in, this player's assist and Tag Bind (mu_meleevs_wire.h). Sent to every
-  // peer (a build that does not know it logs the id and ignores it); reliable, on the control channel.
-  NP_MSG_MU_MELEEVS = 0xEE,
 };
 static_assert(NP_MSG_MU_SETUP_HASH == MU_SETUP_HASH_MSG, "one setup hash id");
 // The warm-up message's id on the wire toward (and from) Melee Unlocked 0.9.215 and 0.9.216, which have
@@ -507,10 +503,6 @@ class NetplayClient {
   // received, already checked to come from the port it names.
   bool SendControls(const std::vector<uint8_t>& message);
   bool PopControls(std::vector<uint8_t>& out);
-  // MeleeVS lock-in (mu_meleevs_wire.h): SendMeleeVs queues this player's pick for the peers; RemoteMeleeVs reads the
-  // peer's latest for netplay port `port` (false until it arrived).
-  bool SendMeleeVs(uint8_t port, uint8_t ckind, uint8_t color, uint8_t bind);
-  bool RemoteMeleeVs(uint8_t port, uint8_t out[3]);
   // Chat (chat.h): SendChat queues one chat_wire message for every peer whose build takes chat and
   // whose port is in the message's to-mask (the send loop drops it for the rest); PopChat takes the
   // oldest received with the port of the connection it came on (-1 when that is not known).
@@ -622,8 +614,6 @@ class NetplayClient {
   std::mutex gecko_mutex_;                       // gecko_inbox_ (network thread in, game thread out)
   std::deque<std::vector<uint8_t>> gecko_inbox_;
   std::mutex controls_mutex_;                    // controls_inbox_ (network thread in, game thread out)
-  std::mutex meleevs_mutex_;                     // meleevs_remote_ (network thread in, game thread out)
-  struct { bool valid = false; uint8_t ckind = 0, color = 0, bind = 0; } meleevs_remote_[4];
   std::deque<std::vector<uint8_t>> controls_inbox_;
   std::mutex mu_chat_mutex_;                        // mu_chat_inbox_ (network thread in, game thread out)
   std::deque<std::pair<int, std::vector<uint8_t>>> mu_chat_inbox_;
