@@ -27,6 +27,19 @@ int TagAssist_HostTagBind(u8 controller_slot)
 /* Tag Battle changes the simulation and MU's online setup does not carry it yet, so it stays off in
  * a network session (both sides then play plain Melee, whatever build each runs) and in a replay. */
 static int s_online; /* an online Tag match is set up (mu_meleevs_online_start) */
+static int s_host_dirty; /* the host holds a pick or pinned binds of ours: tell it to forget them at match end */
+
+/* First character of MELEE_MELEEVS_TAG (0 if unset), read once: the online hooks run in every match and must
+ * cost a plain one nothing. shortcut: the Tag Battle menu entry and the Friends room replace this switch. */
+static int tag_env(void)
+{
+    static int first = -1;
+    if (first < 0) {
+        const char* v = getenv("MELEE_MELEEVS_TAG");
+        first = v != NULL ? (unsigned char) v[0] : 0;
+    }
+    return first;
+}
 
 static int offline(void)
 {
@@ -38,8 +51,7 @@ static int offline(void)
  * port's MELEE VS menu entry; port that menu (mn/mnmain.c) to replace this switch. */
 static int wanted(void)
 {
-    const char* v = getenv("MELEE_MELEEVS_TAG");
-    return v != NULL && v[0] == '1' && offline();
+    return tag_env() == '1' && offline();
 }
 
 /* onEnterCss (gm/gmvsmode.c): the first VS CSS turns Tag Battle on, which opens the preset 2v2
@@ -108,8 +120,12 @@ int mu_slippi_command(u8 command, const u8* payload, unsigned int size, u8* resp
 void mu_meleevs_online_clear(void)
 {
     u8 op = MU_MELEEVS_OP_CLEAR;
+    int dirty = s_host_dirty;
     s_assist[0].set = s_assist[1].set = 0;
-    mu_slippi_command(MU_MELEEVS_COMMAND, &op, 1, NULL, 0, NULL); /* the host forgets both picks and the binds */
+    s_host_dirty = 0;
+    if (dirty) {
+        mu_slippi_command(MU_MELEEVS_COMMAND, &op, 1, NULL, 0, NULL); /* the host forgets both picks and the binds */
+    }
     if (s_online) {
         s_online = 0;
         TagAssist_LeaveTagBattle();
@@ -121,16 +137,21 @@ void mu_meleevs_online_clear(void)
  * picker; without it no pick is sent and the match is plain 1v1. */
 void mu_meleevs_online_lock_in(void)
 {
-    const char* v = getenv("MELEE_MELEEVS_ASSIST");
+    const char* v;
     int kind, color;
     u8 msg[3], ok = 0; /* the reply is ignored: a pick the host could not send yet is sent again by the next call */
     unsigned int got = 0;
-    if (getenv("MELEE_MELEEVS_TAG") == NULL || v == NULL || sscanf(v, "%d:%d", &kind, &color) != 2) {
+    if (tag_env() == 0) {
+        return; /* not a MeleeVS run: nothing below is touched */
+    }
+    v = getenv("MELEE_MELEEVS_ASSIST");
+    if (v == NULL || sscanf(v, "%d:%d", &kind, &color) != 2) {
         return;
     }
     msg[0] = MU_MELEEVS_OP_SET;
     msg[1] = (u8) kind;
     msg[2] = (u8) color;
+    s_host_dirty = 1;
     mu_slippi_command(MU_MELEEVS_COMMAND, msg, sizeof msg, &ok, 1, &got); /* the host sends it once per pick */
 }
 
@@ -139,7 +160,11 @@ static void host_assists(void)
 {
     u8 op = MU_MELEEVS_OP_READ, r[MU_MELEEVS_READ_REPLY];
     unsigned int got = 0;
-    if (s_assist[0].set || mu_slippi_command(MU_MELEEVS_COMMAND, &op, 1, r, sizeof r, &got) != 0 ||
+    if (s_assist[0].set) {
+        return;
+    }
+    s_host_dirty = 1; /* a READ pins the binds in the host */
+    if (mu_slippi_command(MU_MELEEVS_COMMAND, &op, 1, r, sizeof r, &got) != 0 ||
         got != MU_MELEEVS_READ_REPLY || r[0] != MU_MELEEVS_VERSION || r[1] != 1) {
         return;
     }
@@ -160,7 +185,7 @@ int mu_meleevs_online_assist(int slot, int* ckind, int* color)
 int mu_meleevs_online_start(StartMeleeData* start)
 {
     int side;
-    if (getenv("MELEE_MELEEVS_TAG") == NULL) { /* shortcut: the online menu row replaces this switch */
+    if (tag_env() == 0) { /* shortcut: the online menu row replaces this switch */
         return 0;
     }
     host_assists();
