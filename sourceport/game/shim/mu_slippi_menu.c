@@ -54,6 +54,10 @@
 /* Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026) */
 #include "mu_squad.h"
 #endif
+#if MU_MELEEVS
+#include "../meleevs/mu_meleevs.h"
+#include <melee/mod/tag_assist.h>
+#endif
 #include "mu_tourney.h"
 #include "mu_online_pages.h"
 #include <mu_ranked.h>
@@ -1676,6 +1680,9 @@ void mu_slippi_splash_init(void)
     }
     if (gmSquad_OnlineChosen() || gmSquad_LobbyChosen()) gmSquad_OnlineSetup(&gmVsMelee_GetVsData()->start);
 #endif
+#if MU_MELEEVS
+    mu_meleevs_online_start(&gmVsMelee_GetVsData()->start);
+#endif
 }
 
 #if MU_SQUAD
@@ -2258,9 +2265,20 @@ static void vs_decide(GameModeState* state)
     ssize_t i;
 
     /* gmvsmode.c onExitVs */
+#if MU_MELEEVS
+    TagAssist_RevertControlRolesForMatchEnd();
+#endif
     gmVsMelee_ExitVs(state, gmVsMode_State_Results, gmVsMode_State_SuddenDeath);
     mei = gm_GetGameModeStateExitData(state);
     for (i = 0; i < GM_MAX_PLAYERS; i++) {
+#if MU_MELEEVS
+        {
+            Gm_PKind original_pkind = TagAssist_GetOriginalPkindForMatchEnd((int) i);
+            if (original_pkind != Gm_PKind_NA) {
+                mei->match_end.player_standings[i].pkind = original_pkind;
+            }
+        }
+#endif
         if (mei->match_end.player_standings[i].pkind != Gm_PKind_NA) {
             gm_80162A98(mei->match_end.player_standings[i].x20);
             gm_RecordSelfDestructs(mei->match_end.player_standings[i].self_destructs);
@@ -2268,6 +2286,10 @@ static void vs_decide(GameModeState* state)
         }
     }
 
+#if MU_MELEEVS
+    TagAssist_OnReset();
+    mu_meleevs_online_clear();
+#endif
     mu_slippi_load_match_state(NULL);
     local = last_match.local_index & 3;
     slp.game_local_index = (u8) local;   /* StaticData: read by the Party results screen */
@@ -2446,7 +2468,8 @@ static void splash_prep(GameModeState* state)
     /* Preload the fighters (p3/p4 only when the negotiated slot is used) and the stage. */
     cache = lbDvd_GetPreloadCacheScene();
     for (i = 0; i < 4; i++) {
-        if (i >= 2 && gi[0x60 + 0x24 * i + 1] >= 3) {
+        int tag_ck, tag_col;
+        if (i >= 2 && gi[0x60 + 0x24 * i + 1] >= 3 && !mu_meleevs_online_assist(i, &tag_ck, &tag_col)) {
             continue;
         }
         cache->game_cache.entries[i].char_id = start->players[i].ckind;

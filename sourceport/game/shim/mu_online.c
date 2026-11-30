@@ -3,6 +3,9 @@
 #include "mu_squad.h"
 #include <melee/gm/gm_1A3F.h>
 #endif
+#if MU_MELEEVS
+#include "../meleevs/mu_meleevs.h"
+#endif
 /* Native Slippi online play.
  *
  * The console game gets online play from Slippi's patches: it exchanges pads with the host's Slippi
@@ -1918,6 +1921,9 @@ void mu_online_start_melee(StartMeleeData* data)
     }
 #endif
     mu_replay_apply_game_info(data, mu_online.match_state + MSRB_GAME_INFO_BLOCK);
+#if MU_MELEEVS
+    mu_meleevs_online_start(data);
+#endif
 #if MU_SQUAD
     /* Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026) */
     /* The harness skips gmVsMelee_EnterVs in debug VS. Run its production squad entry
@@ -1961,6 +1967,9 @@ void mu_online_start_melee(StartMeleeData* data)
     logf_("online: match starts, local port %d, delay %d, rng offset %08X", mu_online.local_index,
           mu_online.delay, (int) mu_online.rng_offset);
     /* SendGameInfo (8016E74C, right after InitOnlinePlay): every online match is recorded. */
+#if MU_MELEEVS
+    mu_meleevs_online_announce_replay();
+#endif
     mu_replay_online_start(data, mu_online.match_state);
     /* HANDLE_RANKED_MATCH_START: a Ranked game that is not a tiebreak tells the server it starts
      * (message 20 is game 1). Sent last, since the

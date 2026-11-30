@@ -2329,6 +2329,7 @@ void load_pc_settings(RenderOptions& options, int& volume) {
   options.settings_open = false;
   options.cpu_20xx = false;   // a file without the key: off
   options.freeze_fd = false;
+  for (int& b : options.tag_bind) b = 0;
   options.hide_ko_explosions = false;
   options.hide_hud_emblems = false;
   options.hide_percents = false;
@@ -2638,6 +2639,8 @@ void load_pc_settings(RenderOptions& options, int& volume) {
       else if (key == "gamelanguage") host::g_game_language.store(value == "1" ? 1 : value == "2" ? 2 : 0);
       else if (key == "cpu_20xx") options.cpu_20xx = value == "1";
       else if (key == "freeze_fd") options.freeze_fd = value == "1";
+      else if (key.size() == 9 && key.compare(0, 8, "tag_bind") == 0 && key[8] >= '0' && key[8] <= '3')
+        options.tag_bind[key[8] - '0'] = std::clamp(std::atoi(value.c_str()), 0, 11);
       else if (key == "hide_ko_explosions") options.hide_ko_explosions = value == "1";
       else if (key == "hide_hud_emblems" || key == "hide_percents")
         (key == "hide_percents" ? options.hide_percents : options.hide_hud_emblems) = value == "1";
@@ -2931,6 +2934,7 @@ void load_pc_settings(RenderOptions& options, int& volume) {
   RenderOptions::live_stadium_frozen() = options.stadium_frozen;
   RenderOptions::live_freeze_fd() = options.freeze_fd;
   host::g_freeze_fd.store(options.freeze_fd, std::memory_order_relaxed);
+  for (int i = 0; i < 4; ++i) host::g_tag_bind[i].store(options.tag_bind[i], std::memory_order_relaxed);
   host::g_hide_ko_explosions.store(options.hide_ko_explosions, std::memory_order_relaxed);
   host::g_hide_hud_emblems.store(options.hide_hud_emblems, std::memory_order_relaxed);
   gx::set_hide_percents(options.hide_percents);
@@ -5394,6 +5398,8 @@ static bool write_settings_file_impl(const SettingsState& state, const RenderOpt
        << "\ngamelanguage " << host::g_game_language.load()
        << "\ncpu_20xx " << (options.cpu_20xx ? 1 : 0)
        << "\nfreeze_fd " << (options.freeze_fd ? 1 : 0)
+       << "\ntag_bind0 " << options.tag_bind[0] << "\ntag_bind1 " << options.tag_bind[1]
+       << "\ntag_bind2 " << options.tag_bind[2] << "\ntag_bind3 " << options.tag_bind[3]
        << "\nhide_ko_explosions " << (options.hide_ko_explosions ? 1 : 0)
        << "\nhide_hud_emblems " << (options.hide_hud_emblems ? 1 : 0)
        << "\nhide_percents " << (options.hide_percents ? 1 : 0)
@@ -11090,6 +11096,24 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
 #endif
     } else {
       settings_hint("Off. Nothing is sent to Discord. Needs an Application ID from discord.com/developers/applications.");
+    }
+    settings_section("MeleeVS Tag Battle");
+    {
+      // Matches kTagBind* in melee/mod/tag_assist.h. D-pad down always tags; this adds one more button.
+      static const char* const kTagBinds[] = {"D-pad down only", "A", "B", "X", "Y", "Z", "L", "R",
+                                              "Start", "D-pad up", "D-pad left", "D-pad right"};
+      for (int port = 0; port < 4; ++port) {
+        char label[32];
+        std::snprintf(label, sizeof label, "Tag Bind, port %d", port + 1);
+        if (settings_combo(label, &options.tag_bind[port], kTagBinds, 12)) {
+          host::g_tag_bind[port].store(options.tag_bind[port], std::memory_order_relaxed);
+          changed = true;
+        }
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("The extra button that calls your assist and tags (D-pad down always does).\n"
+                            "Friends sessions use the port 1 setting for you; other online matches use D-pad down alone.\n"
+                            "X, Y, L and R stop jumping or shielding for that port in Tag Battle.");
+      }
     }
     settings_section("Stages");
     if (settings_toggle("Freeze Final Destination", &options.freeze_fd)) {

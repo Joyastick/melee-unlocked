@@ -1,5 +1,6 @@
 // YouGame online (see yougame_link.h).
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "host.h"
 #include "slippi_agent_lock.h"
 #include "test_env.h"
 #include "yougame_link.h"
@@ -2847,6 +2848,8 @@ SessionIO console_io(const std::shared_ptr<ConsoleBackend>& b) {
   // to the shared host save and straight-to-VS boot; console5 unlocks every fighter and stage instead of
   // taking the roster from the loaded card. Other protocols must never share a session.
   io.compatibility = compatibility_key(room_version(),false,"",false) + "-console5";
+  // The machine's own controller is its seat's port, so port 1's setting is the one that goes out.
+  io.tag_bind = [] { return host::g_tag_bind[0].load(std::memory_order_relaxed); };
 #if MU_SQUAD
   // A squad build's heaps, ARAM and Friends costume rule differ from a plain build's (as online,
   // where its keys carry "sq"): a Friends session never mixes the two. Plain keys are unchanged.

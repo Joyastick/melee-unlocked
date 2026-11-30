@@ -1778,6 +1778,16 @@ void h_hud_combo(int32_t slot, int32_t link_slot, float percent, int32_t stunned
 }
 void h_hud_extras(int32_t slot, int32_t nana_damage, int32_t team) { gx::set_native_hud_extras(slot, nana_damage, team); }
 void h_hud_pro_tag(int32_t slot, float dx, float width) { gx::set_native_hud_pro_tag(slot, dx, width); }
+// MeleeVS Tag Bind. The sim reads it, so both machines must see the same value for each port. A
+// Friends/console session uses the binds its seats exchanged before frame 0 (SessionConfig::tag_binds);
+// other network matches have none agreed yet and play with D-pad down alone; offline it is the setting.
+int32_t h_meleevs_tag_bind(int32_t port) {
+  if (port < 0 || port > 3) return 0;
+  auto& console = yougame::console::console_engine();
+  if (console.active()) return console.config().tag_binds[port];
+  if (slippi::online::session_mode() >= 0 || source_p2p::requested()) return 0;
+  return host::g_tag_bind[port].load(std::memory_order_relaxed);
+}
 void h_hud_player(int32_t slot, int32_t present, int32_t damage, int32_t stocks, float tag_x, float tag_y,
                   int32_t tag_visible) {
   gx::set_native_hud_player(slot, present != 0, damage, stocks, tag_x, tag_y, tag_visible != 0);
@@ -5699,6 +5709,7 @@ MuHostApi make_host() {
   h.hud_extras = h_hud_extras;
   h.native_rtx_semantics = h_native_rtx_semantics;
   h.hud_pro_tag = h_hud_pro_tag;
+  h.meleevs_tag_bind = h_meleevs_tag_bind;
   return h;
 }
 

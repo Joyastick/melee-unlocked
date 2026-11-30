@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-#define MU_HOST_API_VERSION 33
+#define MU_HOST_API_VERSION 34
 #define MU_GAME_API_VERSION 10
 #define MU_SLIPPI_RESPONSE_CAPACITY 4096u
 
@@ -441,6 +441,12 @@ typedef struct MuHostApi {
      * the name. `dx` is the robot's centre right of the tag's x and `width` the room the name left for
      * it, both in 640x480 units; width 0 when this tag has none. Display only. */
     void (*hud_pro_tag)(int32_t slot, float dx, float width);
+    /* Version 34. MeleeVS Tag Battle: the extra Tag Bind for controller port `port` 0..3, as the
+     * kTagBind* values in melee/mod/tag_assist.h (0 off, 1 A, 2 B, 3 X, 4 Y, 5 Z, 6 L, 7 R, 8 Start,
+     * 9 D-pad up, 10 D-pad left, 11 D-pad right). It changes the simulation, so the host answers
+     * with the value every machine agreed on for that port (a Friends session pins them before frame
+     * 0), or 0 in a network match that has none. */
+    int32_t (*meleevs_tag_bind)(int32_t port);
 } MuHostApi;
 
 /* Start each new sound in the sound frame being mixed now instead of the next one (5 ms sooner):
