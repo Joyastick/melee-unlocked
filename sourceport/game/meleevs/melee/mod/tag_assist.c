@@ -171,6 +171,28 @@
 /// TagAssist_TagInputPressed's once-per-frame snapshot.
 static u32 sFrameCounter;
 
+/// Tag button edge tracking (TagAssist_TagInputPressed) and the air-dodge-chain memory. File scope so
+/// TagAssist_ResetInputTracking can zero them at a match boundary: a mask left over from an earlier match
+/// on one machine only would read as a press on that machine alone when a button is held on the first
+/// frame, and desync an online match. The rollback snapshot covers them like the rest of the image.
+static u32 sPrevMask[4];
+static u32 sEdgeMask[4];
+static u32 sSnapshotFrame = (u32)-1;
+static bool sAirDodgeChain[8];
+
+static void TagAssist_ResetInputTracking(void)
+{
+    int i;
+    for (i = 0; i < 4; i++) {
+        sPrevMask[i] = 0;
+        sEdgeMask[i] = 0;
+    }
+    sSnapshotFrame = (u32)-1;
+    for (i = 0; i < 8; i++) {
+        sAirDodgeChain[i] = false;
+    }
+}
+
 u32 TagAssist_ExtraBindMask(u8 controller_slot)
 {
     static const HSD_Pad kBindMasks[] = {
@@ -214,10 +236,6 @@ u32 TagAssist_ExtraBindMask(u8 controller_slot)
 /// held/pressed_buttons; see this section's own doc comment for why.
 static bool TagAssist_TagInputPressed(u8 controller_slot)
 {
-    static u32 sPrevMask[4];
-    static u32 sEdgeMask[4];
-    static u32 sSnapshotFrame = (u32)-1;
-
     if (controller_slot >= 4) {
         return false;
     }
@@ -1473,7 +1491,6 @@ static bool TagAssist_CantAct(Fighter_GObj* gobj)
     // EscapeAir" across frames is what makes that distinction, so only an
     // air-dodge-caused LandingFallSpecial gets exempted here, not every
     // other kind.
-    static bool sAirDodgeChain[8];
     u8 slot = fp->player_idx < 8 ? fp->player_idx : 0;
 
     if (id == ftCo_MS_EscapeAir) {
@@ -2284,6 +2301,7 @@ void TagAssist_EnterForcedOn(void)
 {
     sTagBattleOn = true;
     sAutoPopulatePending = true;
+    TagAssist_ResetInputTracking();
 }
 
 /// MeleeVS's own baseline ruleset (Stock, 3 lives, Items off, team attack off, 8-minute
@@ -2317,6 +2335,7 @@ void TagAssist_LeaveTagBattle(void)
 {
     sTagBattleOn = false;
     sAutoPopulatePending = false;
+    TagAssist_ResetInputTracking();
     // Drop any explicit point choices so a later Tag Battle entry starts
     // from the same lower-port-is-point default as a fresh CSS entry,
     // rather than resurrecting a stale choice from a completely different
@@ -2644,6 +2663,7 @@ void TagAssist_Tick(void)
 void TagAssist_OnReset(void)
 {
     int i;
+    TagAssist_ResetInputTracking();
     for (i = 0; i < 2; i++) {
         sTeams[i].port_gobj[0] = NULL;
         sTeams[i].port_gobj[1] = NULL;
