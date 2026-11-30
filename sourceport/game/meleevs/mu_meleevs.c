@@ -1,15 +1,14 @@
-/* MeleeVS, native build: the host side of the Tag Battle module.
+/* MeleeVS, native build: shared state and the host answers.
  *
  * MeleeVS (a 2v2 tag mode, github.com/Joyastick/melee-pc-TagFighter) keeps its game logic in
  * meleevs/melee/mod/tag_assist.c, shared with its own PC port. That module asks its host for the
  * few things only a port knows; this file answers them for Melee Unlocked. Its edits to the game's
  * source are in sourceport/patches/meleevs-native.patch under #if MU_MELEEVS. */
-#include <stdio.h>
 #include <melee/gm/types.h>
 #include <melee/mod/tag_assist.h>
+#include "mu_meleevs_priv.h"
 
 char* getenv(const char* name);
-int sscanf(const char* s, const char* fmt, ...);
 int mu_online_active(void);          /* shim/mu_online.c: a network match is running */
 int mu_online_pending(void);         /* ... or being set up */
 int mu_slippi_in_online_mode(void);  /* shim/mu_slippi_menu.c: in the online menus */
@@ -24,14 +23,9 @@ int TagAssist_HostTagBind(u8 controller_slot)
     return mu_meleevs_tag_bind_abi(controller_slot);
 }
 
-/* Tag Battle changes the simulation and MU's online setup does not carry it yet, so it stays off in
- * a network session (both sides then play plain Melee, whatever build each runs) and in a replay. */
-static int s_online; /* an online Tag match is set up (mu_meleevs_online_start) */
-static int s_menu_pick; /* the VS Mode menu's MeleeVS row chose this Melee VS (mu_meleevs_menu_pick) */
-
 /* First character of MELEE_MELEEVS_TAG (0 if unset), read once: the online hooks run in every match and must
  * cost a plain one nothing. shortcut: the Tag Battle menu entry and the Friends room replace this switch. */
-static int tag_env(void)
+int mu_meleevs_tag_env(void)
 {
     static int first = -1;
     if (first < 0) {
@@ -41,167 +35,9 @@ static int tag_env(void)
     return first;
 }
 
-static int offline(void)
+
+int mu_meleevs_offline(void)
 {
     return !mu_online_active() && !mu_online_pending() && !mu_slippi_in_online_mode() &&
            !mu_replay_abi_active();
-}
-
-/* shortcut: MELEE_MELEEVS_TAG=1 makes VS Mode's character select Tag Battle's, in place of the PC
- * port's MELEE VS menu entry; port that menu (mn/mnmain.c) to replace this switch. */
-static int wanted(void)
-{
-    return (s_menu_pick || tag_env() == '1') && offline();
-}
-
-/* The VS Mode menu's MeleeVS row: this Melee VS is Tag Battle (mnmain.c). Backing out to the menus clears it. */
-void mu_meleevs_menu_pick(void)
-{
-    s_menu_pick = 1;
-}
-
-/* onEnterCss (gm/gmvsmode.c): the first VS CSS turns Tag Battle on, which opens the preset 2v2
- * with MeleeVS's rules; a CSS back from a match keeps the players' own choices. */
-void mu_meleevs_enter_css(void)
-{
-    if (!wanted()) {
-        TagAssist_LeaveTagBattle();
-    } else if (!TagAssist_IsTagBattleOn()) {
-        TagAssist_EnterForcedOn();
-        TagAssist_ApplyDefaultRules();
-    }
-}
-
-/* onExitCss: backing out to the menus ends Tag Battle, so no other mode's CSS or match sees it. */
-void mu_meleevs_exit_css(int back_to_menu)
-{
-    if (back_to_menu) {
-        s_menu_pick = 0;
-        TagAssist_LeaveTagBattle();
-    }
-}
-
-/* onEnterVs, after the match's start data is final: the last offline check, then the teams exactly
- * as the match starts them (an empty port goes to Green, which tag_assist.c never pairs). */
-void mu_meleevs_enter_vs(StartMeleeData* start)
-{
-    int i;
-    if (s_online) {
-        return;
-    }
-    if (!offline() || !start->rules.is_teams) {
-        TagAssist_LeaveTagBattle();
-        return;
-    }
-    if (!TagAssist_IsTagBattleOn()) {
-        return;
-    }
-    for (i = 0; i < 4; i++) {
-        TagAssist_CssSyncPortTeam(i, start->players[i].slot_type == Gm_PKind_NA ? 2 : start->players[i].team);
-    }
-}
-
-/* Online solo vs solo Tag: each human brings one CPU assist. Both machines hold the same two picks
- * (the room's setup), so the start data they derive
- * matches without sending the whole struct. */
-#include <melee/mn/types.h>
-#include "mu_meleevs.h"
-
-static struct { int set, ckind, color; } s_assist[2];
-
-void mu_meleevs_online_set_assist(int side, int ckind, int color)
-{
-    if (side < 0 || side > 1) {
-        return;
-    }
-    s_assist[side].set = 1;
-    s_assist[side].ckind = ckind;
-    s_assist[side].color = color;
-}
-
-void mu_meleevs_online_clear(void)
-{
-    s_assist[0].set = s_assist[1].set = 0;
-    if (s_online) {
-        s_online = 0;
-        TagAssist_LeaveTagBattle();
-    }
-}
-
-/* shortcut: MELEE_MELEEVS_ASSISTS="<kind>:<color>,<kind>:<color>" stands in for the Friends room's setup. */
-static void env_assists(void)
-{
-    const char* v = getenv("MELEE_MELEEVS_ASSISTS");
-    int k0, c0, k1, c1;
-    if (v != NULL && !s_assist[0].set && sscanf(v, "%d:%d,%d:%d", &k0, &c0, &k1, &c1) == 4) {
-        mu_meleevs_online_set_assist(0, k0, c0);
-        mu_meleevs_online_set_assist(1, k1, c1);
-    }
-}
-
-int mu_meleevs_online_assist(int slot, int* ckind, int* color)
-{
-    if (!s_online || slot < 2 || slot > 3) {
-        return 0;
-    }
-    *ckind = s_assist[slot - 2].ckind;
-    *color = s_assist[slot - 2].color;
-    return 1;
-}
-
-int mu_meleevs_online_start(StartMeleeData* start)
-{
-    int side;
-    if (tag_env() == 0) { /* shortcut: the online menu row replaces this switch */
-        return 0;
-    }
-    env_assists();
-    if (!s_assist[0].set || !s_assist[1].set || start->players[0].slot_type != Gm_PKind_Human ||
-        start->players[1].slot_type != Gm_PKind_Human) {
-        return 0;
-    }
-    start->rules.is_teams = 1;
-    for (side = 0; side < 2; side++) {
-        PlayerInitData* human = &start->players[side];
-        PlayerInitData* cpu = &start->players[2 + side];
-        *cpu = *human;
-        cpu->slot_type = Gm_PKind_Cpu;
-        cpu->slot = (u8) (2 + side);
-        cpu->ckind = (s8) s_assist[side].ckind;
-        cpu->color = (u8) s_assist[side].color;
-        cpu->cpu_kind = 4;
-        cpu->cpu_level = 9;
-        cpu->nametag = 0;
-        human->team = (u8) side;
-        cpu->team = (u8) side;
-    }
-    if (!s_online) {
-        s_online = 1;
-        TagAssist_EnterForcedOn();
-    }
-    for (side = 0; side < 4; side++) {
-        TagAssist_CssSyncPortTeam(side, (unsigned char) start->players[side].team);
-    }
-    return 1;
-}
-
-/* Squad's replay marker (op 8, any nonzero value): the host then neither saves nor spectates this
- * match, since a recording holds the 1v1 start data and not the assists or the tag swaps. The host
- * clears it when the recording starts; Squad announces every other match itself. */
-#if MU_SQUAD
-#include <mu_squad_wire.h>
-int mu_slippi_command(u8 command, const u8* payload, unsigned int size, u8* response, unsigned int capacity,
-                      unsigned int* got);
-#endif
-void mu_meleevs_online_announce_replay(void)
-{
-#if MU_SQUAD
-    u8 marker[2];
-    if (!s_online) {
-        return; /* leave a Squad match's own marker alone */
-    }
-    marker[0] = MU_SQUAD_OP_REPLAY_MATCH;
-    marker[1] = 1;
-    mu_slippi_command(MU_SQUAD_COMMAND, marker, sizeof marker, NULL, 0, NULL);
-#endif
 }
