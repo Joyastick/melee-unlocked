@@ -42,6 +42,6 @@ void mu_meleevs_vs_label(HSD_JObj* label, int menu_kind, int selection)
 void mu_meleevs_vs_describe(HSD_Text* text, int menu_kind, int selection)
 {
     if (menu_kind == MENU_KIND_VS && selection == SEL_VS_MELEEVS) {
-        mu_slippi_menu_description(text, "2v2 Tag Battle. Each player brings a partner.");
+        mu_slippi_menu_description(text, "MeleeVS - 2v2 Tag Fighter Mode"); /* the base MeleeVS menu entry's words */
     }
 }

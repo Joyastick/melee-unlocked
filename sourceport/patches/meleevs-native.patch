@@ -692,7 +692,7 @@ index 72953a9..8adf624 100644
      /* SlippiCSS.dat's load (InitOnlineCSS): chat settings (C3). */
      mu_slippi_chat_enter();
 diff --git a/src/melee/mn/mnmain.c b/src/melee/mn/mnmain.c
-index 3a07df6..590a1b0 100644
+index 3a07df6..6db48f2 100644
 --- a/src/melee/mn/mnmain.c
 +++ b/src/melee/mn/mnmain.c
 @@ -327,6 +327,9 @@ static AnimLoopSettings mn_803EB480 = { 3500, 3549, 3520 };
@@ -739,7 +739,27 @@ index 3a07df6..590a1b0 100644
  #endif
      }
  }
-@@ -1690,6 +1704,9 @@ HSD_GObj* mn_8022B3A0(u8 state)
+@@ -1107,6 +1121,9 @@ void mn_80229F60(HSD_GObj* gp, HSD_JObj* root, MainMenuSelection selection)
+     if (mu_slippi_menu_label_kind(selection))
+         mu_slippi_friends_label(jobj, flow->cur_menu, selection, 0);
+     mu_mex_games_label(jobj, flow->cur_menu, selection);   /* shim/mu_mex_menu.c */
++#if MU_MELEEVS
++    mu_meleevs_vs_label(jobj, flow->cur_menu, selection);   /* the frame was asked for again: the native picture is back */
++#endif
+ #endif
+     new_var = mn_8022F298(sp54[0]);
+     HSD_JObjReqAnimAll(sp54[0], mn_803EB360[1].start_frame +
+@@ -1166,6 +1183,9 @@ void mn_8022A440(HSD_GObj* gp, HSD_JObj* root, MainMenuSelection selection)
+     if (mu_slippi_menu_label_kind(selection))
+         mu_slippi_friends_label(r29, flow->cur_menu, selection, 0);
+     mu_mex_games_label(r29, flow->cur_menu, selection);   /* shim/mu_mex_menu.c */
++#if MU_MELEEVS
++    mu_meleevs_vs_label(r29, flow->cur_menu, selection);   /* the frame was asked for again: the native picture is back */
++#endif
+ #endif
+     f = mn_8022F298(sp24[0]);
+     HSD_JObjReqAnimAll(sp24[0], (f - mn_803EB360[1].start_frame) +
+@@ -1690,6 +1710,9 @@ HSD_GObj* mn_8022B3A0(u8 state)
              if (mu_slippi_menu_label_kind(i))
                  mu_slippi_friends_label(jobj.value, menu_kind, i, 0);
              mu_mex_games_label(jobj.value, menu_kind, i);   /* shim/mu_mex_menu.c */
@@ -749,7 +769,7 @@ index 3a07df6..590a1b0 100644
  #endif
              if (i == hovered_selection) {
                  HSD_JObjReqAnimAll(
-@@ -2821,6 +2838,15 @@ void mn_8022D594(HSD_GObj* gp)
+@@ -2821,6 +2844,15 @@ void mn_8022D594(HSD_GObj* gp)
              mnName_8023AC40();
              HSD_GObjFree(gp);
              break;
@@ -765,7 +785,7 @@ index 3a07df6..590a1b0 100644
          }
      } else if (buttons & MenuInput_Back) {
          sfxBack();
-@@ -2839,13 +2865,21 @@ void mn_8022D594(HSD_GObj* gp)
+@@ -2839,13 +2871,21 @@ void mn_8022D594(HSD_GObj* gp)
      } else if (buttons & MenuInput_Up) {
          sfxMove();
          if ((VsMenuSelection) mn_804A04F0.hovered_selection == SEL_VS_MELEE) {
